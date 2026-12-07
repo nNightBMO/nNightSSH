@@ -53,8 +53,10 @@ func newSnippetsScreen() *snippetsScreen {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.CharLimit = 512
+	l := list.New(nil, list.NewDefaultDelegate(), 80, 20)
+	l.SetShowHelp(false) // the app footer is the single key-help source
 	return &snippetsScreen{
-		list:  list.New(nil, list.NewDefaultDelegate(), 80, 20),
+		list:  l,
 		input: ti,
 	}
 }
@@ -133,6 +135,10 @@ func (s *snippetsScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			var cmd tea.Cmd
 			s.list, cmd = s.list.Update(m)
 			return cmd, true
+		}
+		// esc/q/? belong to the global layer (back / quit / help).
+		if globalListKey(&s.list, m) {
+			return nil, false
 		}
 		switch m.String() {
 		case "enter", "r":

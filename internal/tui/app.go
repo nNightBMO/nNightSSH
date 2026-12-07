@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -63,6 +64,7 @@ type App struct {
 	statusErr     bool
 	helpOn        bool
 	quitting      bool
+	quitArmed     bool // "press q/esc again" confirmation while busy
 
 	// agentStatus is filled asynchronously for the Home screen.
 	agentStatus string
@@ -110,18 +112,63 @@ func navBack() tea.Cmd {
 	return func() tea.Msg { return navMsg{push: false} }
 }
 
+// rawTerminal is implemented by screens that own the terminal outright
+// (live SSH session panes): keys are forwarded to the remote instead of
+// the global bindings, exactly like in tmux.
+type rawTerminal interface{ rawTerminal() bool }
+
+// rawKeys reports whether the current screen is driving a remote shell.
+func (a *App) rawKeys() bool {
+	if r, ok := a.screens[a.current].(rawTerminal); ok {
+		return r.rawTerminal()
+	}
+	return false
+}
+
+// busy reports whether something still needs the process: a streaming
+// operation or a session pane. While one is running, quitting asks for a
+// second key press (PLAN §5: "q = quit with confirmation").
+func (a *App) busy() bool {
+	if l, ok := a.screens[screenLog].(*logScreen); ok && l.running {
+		return true
+	}
+	if s, ok := a.screens[screenSessions].(*sessionsScreen); ok && len(s.panes) > 0 {
+		return true
+	}
+	return false
+}
+
+// armQuit allows the quit, or asks the user to repeat the key when an
+// operation is still running. It returns true when quitting may proceed.
+func (a *App) armQuit(key string) bool {
+	if !a.busy() || a.quitArmed {
+		return true
+	}
+	a.quitArmed = true
+	a.status = fmt.Sprintf("an operation is still running — press %s again to quit", key)
+	a.statusErr = true
+	return false
+}
+
 func (a *App) setStatus(text string, isErr bool) tea.Cmd {
 	return func() tea.Msg { return statusMsg{text: text, err: isErr} }
+}
+
+// globalHelp reports whether the standard global key block belongs in the
+// help of the current screen (live session panes own the terminal).
+func (a *App) globalHelp() bool { return !a.rawKeys() }
+
+// footerHeight returns the lines the footer (help + status) occupies in
+// View; both must agree or screens size their bodies wrong.
+func (a *App) footerHeight() int {
+	s := a.screens[a.current]
+	return lipgloss.Height(helpText(s.helpLines(), a.helpOn, a.globalHelp())) + 1
 }
 
 // bodyHeight returns the vertical space available to a screen's body,
 // mirroring the layout math in View (header + blank + footer).
 func (a *App) bodyHeight() int {
-	footerH := 2 // help line + status
-	if a.helpOn {
-		footerH += len(a.screens[a.current].helpLines()) + 2
-	}
-	h := a.height - 2 - footerH - 1 // header line + blank line
+	h := a.height - 2 - a.footerHeight() - 1 // header line + blank line
 	if h < 3 {
 		h = 3
 	}
@@ -153,9 +200,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else {
 			if len(a.stack) == 0 {
-				// esc on the root screen
+				// esc on the root screen quits (with confirmation while
+				// an operation is still running).
 				if a.current == screenHome {
-					return a, nil
+					if !a.armQuit("esc") {
+						return a, nil
+					}
+					a.quitting = true
+					return a, tea.Quit
 				}
 				m.target = screenHome
 			} else {
@@ -192,6 +244,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 
 	case tea.KeyMsg:
+		// Any key other than a quit key disarms the confirmation.
+		if k := m.String(); k != "q" && k != "esc" {
+			a.quitArmed = false
+		}
+		// ctrl+c force-quits everywhere except when a live session pane
+		// owns the terminal (the remote shell needs it, as in tmux).
+		if m.String() == "ctrl+c" && !a.rawKeys() {
+			a.quitting = true
+			return a, tea.Quit
+		}
 		// Global keys first only when the current screen did not consume
 		// them — screens see the message first.
 		if cmd, handled := a.screens[a.current].update(a, m); handled {
@@ -199,15 +261,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch m.String() {
 		case "ctrl+c":
+			// A pane without a live stream did not take it: still quit.
 			a.quitting = true
 			return a, tea.Quit
 		case "q":
-			if a.current == screenHome {
-				a.quitting = true
-				return a, tea.Quit
+			if !a.armQuit("q") {
+				return a, nil
 			}
-			// Elsewhere q is a screen-local key; ignore if unhandled.
-			return a, nil
+			a.quitting = true
+			return a, tea.Quit
 		case "?":
 			a.helpOn = !a.helpOn
 			return a, nil
@@ -244,11 +306,9 @@ func (a *App) View() string {
 	lines := []string{header(title, a.version, a.width)}
 	lines = append(lines, "")
 
-	// Body fills the space between header and footer.
-	footerH := 2 // help line + status
-	if a.helpOn {
-		footerH += len(s.helpLines()) + 2
-	}
+	// Footer first: its height decides how much room the body gets.
+	helpTxt := helpText(s.helpLines(), a.helpOn, a.globalHelp())
+	footerH := lipgloss.Height(helpTxt) + 1 // + status line
 	bodyH := a.height - len(lines) - footerH - 1
 	if bodyH < 3 {
 		bodyH = 3
@@ -256,7 +316,6 @@ func (a *App) View() string {
 	lines = append(lines, fitHeight(body, bodyH)...)
 	lines = append(lines, "")
 
-	helpTxt := helpText(s.helpLines(), a.helpOn)
 	lines = append(lines, helpTxt)
 
 	status := styleStatus.Render(a.status)
@@ -284,8 +343,9 @@ func fitHeight(body string, h int) []string {
 }
 
 // helpText renders the footer: one compact line normally, the full table
-// when the overlay is toggled with '?'.
-func helpText(lines [][2]string, full bool) string {
+// when the overlay is toggled with '?'. global adds the block of keys
+// that work the same on every screen.
+func helpText(lines [][2]string, full, global bool) string {
 	if len(lines) == 0 {
 		return styleDim.Render("? help")
 	}
@@ -303,7 +363,37 @@ func helpText(lines [][2]string, full bool) string {
 		b.WriteString(styleHelpKey.Render(padRight(l[0], 10)))
 		b.WriteString(styleHelpDesc.Render(l[1]))
 	}
+	if global {
+		b.WriteString("\n" + styleDim.Render("every screen:"))
+		for _, l := range globalHelpLines {
+			b.WriteString("\n  ")
+			b.WriteString(styleHelpKey.Render(padRight(l[0], 10)))
+			b.WriteString(styleHelpDesc.Render(l[1]))
+		}
+	}
 	return b.String()
+}
+
+// globalHelpLines is the key scheme shared by every screen: esc always goes
+// back, q always quits, ctrl+c always force-quits, ? toggles this table.
+var globalHelpLines = [][2]string{
+	{"ctrl+c", "quit now (force)"},
+	{"q", "quit — press twice while an operation runs"},
+	{"esc", "back / cancel input — quits on the home screen"},
+	{"?", "show or hide this table"},
+}
+
+// globalListKey reports whether a key on a bubbles-list screen must be
+// handled by the global layer (q = quit, ? = help, esc = back) instead
+// of the list. An applied filter keeps esc for itself (clear filter).
+func globalListKey(l *list.Model, m tea.KeyMsg) bool {
+	switch m.String() {
+	case "q", "?":
+		return true
+	case "esc":
+		return l.FilterState() != list.FilterApplied
+	}
+	return false
 }
 
 func padRight(s string, n int) string {

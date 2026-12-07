@@ -162,8 +162,8 @@ func (s *logScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			s.stick = true
 			s.vp.GotoBottom()
 			return nil, true
-		case "enter", "backspace":
-			return nil, false // esc handled globally; enter also leaves
+		case "enter":
+			return navBack(), true // esc leaves the same way
 		}
 	}
 	return nil, false
@@ -185,7 +185,7 @@ func (s *logScreen) view(a *App) string {
 	if s.job != nil && !s.running && s.done {
 		b.WriteString("\n\n" + styleDim.Render("enter/esc=back to "+screenName(s.job.origin)))
 	} else if s.running {
-		b.WriteString("\n\n" + styleDim.Render("esc=leave (job keeps running)"))
+		b.WriteString("\n\n" + styleDim.Render("enter/esc=leave (job keeps running)"))
 	}
 	return b.String()
 }
@@ -194,7 +194,7 @@ func (s *logScreen) helpLines() [][2]string {
 	return [][2]string{
 		{"↑/↓ pgup/pgdn", "scroll output"},
 		{"end", "jump to latest"},
-		{"esc", "back (job keeps running)"},
+		{"enter/esc", "back (job keeps running)"},
 	}
 }
 

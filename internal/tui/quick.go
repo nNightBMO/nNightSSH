@@ -67,6 +67,8 @@ func (s *quickScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 
 	case tea.KeyMsg:
 		switch m.String() {
+		case "esc":
+			return nil, false // global: back to the previous screen
 		case "enter":
 			raw := strings.TrimSpace(s.input.Value())
 			if raw == "" {

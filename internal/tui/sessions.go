@@ -273,6 +273,11 @@ func (s *sessionsScreen) updateBrowse(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 		// No sessions: fall through to global bindings (esc, ?, q...).
 		return nil, false
 	}
+	// A pane without a live stream (still connecting, or failed) must
+	// not swallow the global keys — the user always needs esc/q/? out.
+	if t := s.focus; t == nil || t.pane == nil || t.pane.sess == nil || t.pane.sess.Closed() {
+		return nil, false
+	}
 	// Sessions are running: every other key belongs to the remote shell.
 	return s.sendKeys(m), true
 }
@@ -401,6 +406,8 @@ func (s *sessionsScreen) openPicker(a *App) tea.Cmd {
 
 func (s *sessionsScreen) updatePick(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 	switch m.String() {
+	case "ctrl+c":
+		return nil, false // global force quit (a live pane must not eat it)
 	case "esc":
 		s.mode = sessBrowse
 		s.pick.Blur()
@@ -427,6 +434,8 @@ func (s *sessionsScreen) updatePick(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 // updatePass handles the passphrase prompt for an encrypted identity.
 func (s *sessionsScreen) updatePass(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 	switch m.String() {
+	case "ctrl+c":
+		return nil, false // global force quit (a live pane must not eat it)
 	case "esc":
 		s.mode = sessBrowse
 		s.pass.Blur()
@@ -945,6 +954,10 @@ func (s *sessionsScreen) viewPick(bodyH int) string {
 	b.WriteString("\n" + styleDim.Render("enter=open  ↑/↓=select  esc=cancel"))
 	return b.String()
 }
+
+// rawTerminal makes live session panes own the terminal: keys are sent
+// to the remote instead of the global bindings (tmux-style).
+func (s *sessionsScreen) rawTerminal() bool { return len(s.panes) > 0 }
 
 func (s *sessionsScreen) helpLines() [][2]string {
 	return [][2]string{

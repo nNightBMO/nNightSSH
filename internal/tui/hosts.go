@@ -62,7 +62,9 @@ type hostsScreen struct {
 }
 
 func newHostsScreen() *hostsScreen {
-	return &hostsScreen{list: list.New(nil, list.NewDefaultDelegate(), 80, 20)}
+	l := list.New(nil, list.NewDefaultDelegate(), 80, 20)
+	l.SetShowHelp(false) // the app footer is the single key-help source
+	return &hostsScreen{list: l}
 }
 
 func (s *hostsScreen) title() string { return "Hosts" }
@@ -151,6 +153,10 @@ func (s *hostsScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			var cmd tea.Cmd
 			s.list, cmd = s.list.Update(msg)
 			return cmd, true
+		}
+		// esc/q/? belong to the global layer (back / quit / help).
+		if globalListKey(&s.list, m) {
+			return nil, false
 		}
 		switch m.String() {
 		case "enter":

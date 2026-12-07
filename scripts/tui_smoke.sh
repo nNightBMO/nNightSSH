@@ -146,6 +146,41 @@ key:esc
 key:ctrl-c
 EOF
 
+# esc on the home screen must quit the program (not silently do nothing)
+cat > "$OUTDIR/s_escquit.keys" <<'EOF'
+--- 1.5
+key:esc
+EOF
+
+# q on the home screen must quit too
+cat > "$OUTDIR/s_qquit.keys" <<'EOF'
+--- 1.5
+key:q
+EOF
+
+# esc on a sub screen goes back (to home), the next key opens another
+# screen — proves it neither quit the app nor stayed put
+cat > "$OUTDIR/s_back.keys" <<'EOF'
+key:h
+--- 1.5
+key:esc
+--- 0.5
+key:k
+--- 1.5
+key:ctrl-c
+EOF
+
+# esc in quick connect goes back instead of being swallowed by the input
+cat > "$OUTDIR/s_quickback.keys" <<'EOF'
+key:c
+--- 1
+key:esc
+--- 0.5
+key:h
+--- 1.5
+key:ctrl-c
+EOF
+
 cat > "$OUTDIR/s_quick.keys" <<'EOF'
 key:c
 --- 1
@@ -189,6 +224,34 @@ key:ctrl-q
 key:ctrl-c
 EOF
 
+# while a pane is live, esc/q belong to the remote shell — the app must
+# neither leave the screen nor quit (a quit would swallow the last echo)
+cat > "$OUTDIR/s_panescope.keys" <<'EOF'
+key:x
+--- 1.5
+key:ctrl-n
+--- 0.5
+type:e2e
+--- 0.5
+key:enter
+--- 3
+key:esc
+--- 0.5
+type:echo STILL_HERE
+--- 2
+key:q
+--- 0.3
+key:q
+--- 0.5
+type:echo AFTER_Q
+--- 2
+key:ctrl-q
+--- 0.5
+key:ctrl-q
+--- 1
+key:ctrl-c
+EOF
+
 cat > "$OUTDIR/s_pass.keys" <<'EOF'
 key:x
 --- 1.5
@@ -218,6 +281,11 @@ run_case help    "$OUTDIR/s_help.keys"    --expect 'keys:' --expect 'navigate' -
 run_case form    "$OUTDIR/s_form.keys"    --expect 'saved formtest' --expect 'form-host.example.com' -- "$NSSH"
 run_case keys    "$OUTDIR/s_keys.keys"    --expect 'agent:' --expect 'id_ed25519_smoke' -- "$NSSH"
 run_case history "$OUTDIR/s_history.keys" --expect 'History' -- "$NSSH"
+# \x1b[?1049l is written by bubbletea only on a clean quit (not SIGKILL)
+run_case escquit "$OUTDIR/s_escquit.keys" --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"
+run_case qquit   "$OUTDIR/s_qquit.keys"   --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"
+run_case back    "$OUTDIR/s_back.keys"    --expect 'recheck status' --expect 'id_ed25519_smoke' -- "$NSSH"
+run_case quickback "$OUTDIR/s_quickback.keys" --expect 'Quick connect' --expect 'recheck status' -- "$NSSH"
 
 if sshd_up; then
     run_case snippet "$OUTDIR/s_snippet.keys" --expect 'snippet uptime' --expect 'load average' -- "$NSSH"
@@ -225,6 +293,8 @@ if sshd_up; then
     run_case sessions "$OUTDIR/s_sessions.keys" --timeout 60 \
         --expect 'Sessions' --expect 'NSSH_PANE1' --expect 'NSSH_PANE2' \
         --expect 'NSSH_FOCUS' -- "$NSSH"
+    run_case panescope "$OUTDIR/s_panescope.keys" --timeout 60 \
+        --expect 'Sessions' --expect 'STILL_HERE' --expect 'AFTER_Q' -- "$NSSH"
     run_case passphrase "$OUTDIR/s_pass.keys" --timeout 60 \
         --expect 'Encrypted identity' --expect 'ENC_OK' -- "$NSSH"
 fi

@@ -107,8 +107,26 @@ Running `nssh` with no arguments opens the TUI (bubbletea):
 | **Keys**      | keys + agent: gen, add/remove agent, show, rm                    |
 | **Snippets**  | prepared commands; enter → pick hosts → run in log               |
 | **History**   | journal; enter = reconnect, `d` delete entry, `x` clear          |
-| **Log**       | live output of any operation; `esc` back                         |
+| **Log**       | live output of any operation; `enter`/`esc` back                  |
 | **Help**      | `?` — key table for the current screen                           |
+
+### Global keys
+
+The same scheme works on every screen. Text fields and live session panes
+are the exception: there your keystrokes belong to the field / remote shell.
+
+| Key       | Action                                                             |
+|-----------|--------------------------------------------------------------------|
+| `esc`     | close help → cancel input/filter → go back; on Home it quits       |
+| `q`       | quit (press twice while an operation or a session is still running)|
+| `ctrl+c`  | force quit (forwarded to the remote while a session pane is focused)|
+| `?`       | show/hide the full key table of the current screen                 |
+| `enter`   | select / confirm                                                   |
+
+Per-screen keys are shown in the footer and in the `?` table: `h c x s y k`
+jump straight from Home, list screens use `n` new / `e` edit / `d` delete /
+`r` refresh / `/` filter, `enter` opens the selection. An input (filter,
+form field, quick connect) captures `q` and `?` as text — `esc` leaves it.
 
 ### Sessions (split panes)
 

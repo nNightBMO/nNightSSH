@@ -42,7 +42,9 @@ type historyScreen struct {
 }
 
 func newHistoryScreen() *historyScreen {
-	return &historyScreen{list: list.New(nil, list.NewDefaultDelegate(), 80, 20)}
+	l := list.New(nil, list.NewDefaultDelegate(), 80, 20)
+	l.SetShowHelp(false) // the app footer is the single key-help source
+	return &historyScreen{list: l}
 }
 
 func (s *historyScreen) title() string { return "History" }
@@ -78,6 +80,10 @@ func (s *historyScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			var cmd tea.Cmd
 			s.list, cmd = s.list.Update(m)
 			return cmd, true
+		}
+		// esc/q/? belong to the global layer (back / quit / help).
+		if globalListKey(&s.list, m) {
+			return nil, false
 		}
 		switch m.String() {
 		case "enter":
