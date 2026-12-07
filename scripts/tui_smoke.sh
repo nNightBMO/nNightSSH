@@ -26,6 +26,9 @@ NSSH="$ROOT/bin/nssh"
     --description "Main web server" >/dev/null
 "$NSSH" snippets add --name uptime --cmd "uptime" --description "show load" >/dev/null
 "$NSSH" key gen --name smoke -C smoke@test >/dev/null
+# An existing key outside ~/.ssh: the "import" scenario must find it.
+mkdir -p "$HOME/work"
+ssh-keygen -q -t ed25519 -f "$HOME/work/id_extra" -N '' -C extra@smoke
 mkdir -p "$HOME/.ssh"
 if sshd_up; then
     ssh-keyscan -T 3 -p 2222 127.0.0.1 >> "$HOME/.ssh/known_hosts" 2>/dev/null
@@ -141,6 +144,21 @@ EOF
 cat > "$OUTDIR/s_history.keys" <<'EOF'
 key:y
 --- 1.5
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+# import a key that already exists under $HOME but is not in ~/.ssh
+cat > "$OUTDIR/s_keyimport.keys" <<'EOF'
+key:k
+--- 1.5
+key:i
+--- 1.5
+key:enter
+--- 1.5
+key:esc
+--- 0.5
 key:esc
 --- 0.5
 key:ctrl-c
@@ -281,6 +299,8 @@ run_case help    "$OUTDIR/s_help.keys"    --expect 'keys:' --expect 'navigate' -
 run_case form    "$OUTDIR/s_form.keys"    --expect 'saved formtest' --expect 'form-host.example.com' -- "$NSSH"
 run_case keys    "$OUTDIR/s_keys.keys"    --expect 'agent:' --expect 'id_ed25519_smoke' -- "$NSSH"
 run_case history "$OUTDIR/s_history.keys" --expect 'History' -- "$NSSH"
+run_case keyimport "$OUTDIR/s_keyimport.keys" \
+    --expect 'not in the inventory' --expect 'imported id_extra' -- "$NSSH"
 # \x1b[?1049l is written by bubbletea only on a clean quit (not SIGKILL)
 run_case escquit "$OUTDIR/s_escquit.keys" --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"
 run_case qquit   "$OUTDIR/s_qquit.keys"   --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"

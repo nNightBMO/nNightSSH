@@ -105,6 +105,25 @@ else
     bad key-scan "$(cat "$OUTDIR/scan.log")"
 fi
 
+# --- key import: an existing key joins the inventory ------------------------
+mkdir -p "$OUTDIR/keys"
+ssh-keygen -q -t ed25519 -f "$OUTDIR/keys/legacy" -N '' -C legacy@e2e
+if "$NSSH" key import "$OUTDIR/keys/legacy" --name legacy >"$OUTDIR/import.log" 2>&1 &&
+        "$NSSH" key list 2>&1 | grep -q legacy &&
+        [ -f "$HOME/.ssh/legacy" ] && [ -f "$HOME/.ssh/legacy.pub" ]; then
+    ok key-import
+else
+    bad key-import "$(cat "$OUTDIR/import.log")"
+fi
+# a duplicate import must be refused with an actionable message
+if "$NSSH" key import "$OUTDIR/keys/legacy" --name legacy >"$OUTDIR/import2.log" 2>&1; then
+    bad key-import-dup "second import unexpectedly succeeded"
+elif grep -q -- '--force' "$OUTDIR/import2.log"; then
+    ok key-import-dup
+else
+    bad key-import-dup "$(cat "$OUTDIR/import2.log")"
+fi
+
 # --- history journal (scp + fwd kinds recorded) ----------------------------
 if "$NSSH" history >"$OUTDIR/history.log" 2>&1 &&
         grep -q 'scp' "$OUTDIR/history.log" &&

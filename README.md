@@ -16,7 +16,8 @@ used to.
 - **Quick connect** — `nssh user@host:port` without touching the inventory.
 - **Multiple sessions in one terminal** — split panes (vertical/horizontal),
   focus cycling, per-pane scrollback, passphrase prompt for encrypted keys.
-- **Keys & agent** — generate, list, show, delete keys; load into `ssh-agent`;
+- **Keys & agent** — generate, list, show, delete keys; **import a key that
+  already exists** somewhere under your home directory; load into `ssh-agent`;
   fetch and trust host keys (`ssh-keyscan`), pin a fingerprint per host.
 - **Prepared commands (snippets)** — run one command on many hosts
   (`nssh do <snippet> <host...>`).
@@ -40,7 +41,7 @@ used to.
 ### From source
 
 ```sh
-git clone <repo> && cd nssh
+git clone https://github.com/nNightBMO/nNightSSH.git && cd nNightSSH
 make build          # → bin/nssh
 make install        # → $(go env GOPATH)/bin/nssh
 ```
@@ -66,6 +67,7 @@ nssh exec web -- systemctl status nginx
 nssh cp ./build.tgz web:/tmp/       # copy files
 nssh do uptime web db               # run a snippet on several hosts
 nssh key scan github.com            # fetch host keys
+nssh key import ~/keys/deploy       # register an existing key
 ```
 
 ## CLI
@@ -83,7 +85,7 @@ nssh do <snippet> <host...>       run a prepared command on hosts
 nssh snippets list|add|rm|edit    manage snippets
 nssh cp <src> <dst>               copy local→host / host→local / host→host
 nssh fwd <host> [--spec] start|stop|list   port-forward tunnels
-nssh key gen|list|add|rm|show|scan|known   keys and known_hosts
+nssh key gen|list|import|find|add|rm|show|scan|known   keys and known_hosts
 nssh history [--limit n] [--search s]      connection history
 nssh config init|export           write ~/.ssh/config block / export JSON
 nssh version                      version (injected via ldflags)
@@ -104,7 +106,7 @@ Running `nssh` with no arguments opens the TUI (bubbletea):
 | **Quick**     | free-form `user@host[:port] [-i key] [-p port]` connect          |
 | **Form**      create/edit host (validation, auto-name from hostname)   |
 | **Sessions**  | split-pane live SSH sessions (see below)                         |
-| **Keys**      | keys + agent: gen, add/remove agent, show, rm                    |
+| **Keys**      | keys + agent: gen, `i` import an existing key, add/remove agent, rm |
 | **Snippets**  | prepared commands; enter → pick hosts → run in log               |
 | **History**   | journal; enter = reconnect, `d` delete entry, `x` clear          |
 | **Log**       | live output of any operation; `enter`/`esc` back                  |

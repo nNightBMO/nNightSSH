@@ -39,6 +39,7 @@ type keyMode int
 const (
 	keyBrowse keyMode = iota
 	keyGenName
+	keyImportPick
 )
 
 type keysScreen struct {
@@ -50,6 +51,10 @@ type keysScreen struct {
 	agentOK bool
 	confirm string // pending delete target
 	loaded  bool
+
+	// Candidates for "import an existing key" (keyImportPick mode).
+	cand       []string
+	candCursor int
 }
 
 func newKeysScreen() *keysScreen {
@@ -61,8 +66,11 @@ func newKeysScreen() *keysScreen {
 }
 
 func (s *keysScreen) title() string {
-	if s.mode == keyGenName {
+	switch s.mode {
+	case keyGenName:
 		return "Keys · generate"
+	case keyImportPick:
+		return "Keys · import"
 	}
 	return "Keys"
 }
@@ -104,8 +112,33 @@ type keysLoadedMsg struct {
 	agentOK bool
 }
 
+// importCandidatesMsg carries the keys found under the home directory
+// that are not in the inventory yet.
+type importCandidatesMsg struct {
+	paths []string
+}
+
+// keyImportedMsg reports a successful import.
+type keyImportedMsg struct {
+	info ssh.KeyInfo
+}
+
 func (s *keysScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
+	case importCandidatesMsg:
+		s.cand = m.paths
+		s.candCursor = 0
+		if len(s.cand) == 0 {
+			return a.setStatus("no unlisted private keys found under the home directory", false), true
+		}
+		s.mode = keyImportPick
+		return nil, true
+
+	case keyImportedMsg:
+		s.mode = keyBrowse
+		return tea.Batch(s.load(),
+			a.setStatus("imported "+baseName(m.info.Path)+" ("+shortFP(m.info.Fingerprint)+")", false)), true
+
 	case keysLoadedMsg:
 		s.items = m.items
 		s.agent, s.agentOK = m.agent, m.agentOK
@@ -119,6 +152,31 @@ func (s *keysScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case tea.KeyMsg:
+		if s.mode == keyImportPick {
+			switch m.String() {
+			case "esc":
+				s.mode = keyBrowse
+				return a.setStatus("cancelled", false), true
+			case "up", "k":
+				if s.candCursor > 0 {
+					s.candCursor--
+				}
+				return nil, true
+			case "down", "j":
+				if s.candCursor < len(s.cand)-1 {
+					s.candCursor++
+				}
+				return nil, true
+			case "r":
+				return findCandidatesCmd(), true
+			case "enter":
+				if s.candCursor >= 0 && s.candCursor < len(s.cand) {
+					return importKeyCmd(s.cand[s.candCursor]), true
+				}
+				return nil, true
+			}
+			return nil, false // q, ? and the rest stay global
+		}
 		if s.mode == keyGenName {
 			switch m.String() {
 			case "esc":
@@ -157,6 +215,9 @@ func (s *keysScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			s.mode = keyGenName
 			s.input.SetValue("")
 			return textinput.Blink, true
+		case "i":
+			// Import a key that already exists somewhere under $HOME.
+			return findCandidatesCmd(), true
 		case "enter":
 			if it, ok := s.selected(); ok {
 				return tea.Batch(copyPubCmd(it.info.PubPath),
@@ -236,6 +297,18 @@ func (s *keysScreen) selected() (keyItem, bool) {
 
 func (s *keysScreen) view(a *App) string {
 	var b strings.Builder
+	if s.mode == keyImportPick {
+		b.WriteString(styleDim.Render("private keys under $HOME that are not in the inventory yet:") + "\n\n")
+		for i, p := range s.cand {
+			cursor := "  "
+			if i == s.candCursor {
+				cursor = styleSelected.Render("❯ ")
+			}
+			b.WriteString(cursor + styleValue.Render(p) + "\n")
+		}
+		b.WriteString("\n" + styleDim.Render("enter=import  r=search again  esc=cancel"))
+		return b.String()
+	}
 	agent := styleDim.Render("agent: checking…")
 	if s.agent != "" {
 		if s.agentOK {
@@ -251,7 +324,8 @@ func (s *keysScreen) view(a *App) string {
 	}
 	if len(s.items) == 0 {
 		b.WriteString(styleDim.Render("no keys in ~/.ssh — press ") + styleKey.Render("g") +
-			styleDim.Render(" to generate one"))
+			styleDim.Render(" to generate one or ") + styleKey.Render("i") +
+			styleDim.Render(" to import an existing one"))
 		return b.String()
 	}
 	for i, it := range s.items {
@@ -271,14 +345,47 @@ func (s *keysScreen) view(a *App) string {
 }
 
 func (s *keysScreen) helpLines() [][2]string {
+	if s.mode == keyImportPick {
+		return [][2]string{
+			{"↑/↓", "select a key"},
+			{"enter", "import it into ~/.ssh"},
+			{"r", "search again"},
+			{"esc", "cancel"},
+		}
+	}
 	return [][2]string{
 		{"enter", "copy public key"},
 		{"g", "generate key"},
+		{"i", "import existing key"},
 		{"a", "add to agent"},
 		{"x", "remove from agent"},
 		{"d", "delete key"},
 		{"r", "refresh"},
 		{"esc", "back"},
+	}
+}
+
+// findCandidatesCmd searches the home directory for private keys that
+// are not in the inventory yet (runs off the UI thread).
+func findCandidatesCmd() tea.Cmd {
+	return func() tea.Msg {
+		paths, err := ssh.FindExistingKeys()
+		if err != nil {
+			return statusMsg{text: err.Error(), err: true}
+		}
+		return importCandidatesMsg{paths: paths}
+	}
+}
+
+// importKeyCmd registers one existing key (copying it into ~/.ssh when
+// it lives elsewhere) via the shared emit path of the log screen.
+func importKeyCmd(path string) tea.Cmd {
+	return func() tea.Msg {
+		info, err := ssh.KeyImport(path, "", false)
+		if err != nil {
+			return statusMsg{text: err.Error(), err: true}
+		}
+		return keyImportedMsg{info: info}
 	}
 }
 

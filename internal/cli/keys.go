@@ -21,6 +21,8 @@ func newKeyCmd() *cobra.Command {
 	cmd.AddCommand(
 		newKeyGenCmd(),
 		newKeyListCmd(),
+		newKeyImportCmd(),
+		newKeyFindCmd(),
 		newKeyAddCmd(),
 		newKeyRmCmd(),
 		newKeyShowCmd(),
@@ -136,6 +138,74 @@ func newKeyListCmd() *cobra.Command {
 					fpW, shortFP(k.Fingerprint), typeW, k.Type, name)
 			}
 			fmt.Println("\n● = loaded in agent")
+			return nil
+		},
+	}
+}
+
+func newKeyImportCmd() *cobra.Command {
+	var (
+		name  string
+		force bool
+	)
+	cmd := &cobra.Command{
+		Use:   "import [key]",
+		Short: "Add an existing key to the nssh inventory",
+		Long: `Import an existing SSH private key so that nssh key list shows it.
+
+The key is copied into ~/.ssh when it lives elsewhere, and its .pub half
+is derived from the private key. Encrypted keys are refused with a hint
+instead of prompting.
+
+Examples:
+  nssh key import ~/.ssh/id_ed25519_work     # already in ~/.ssh: just registers
+  nssh key import ~/keys/deploy_key          # copied into ~/.ssh
+  nssh key import ~/keys/deploy --name prod  # stored as ~/.ssh/prod`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := ssh.Require("ssh-keygen"); err != nil {
+				return err
+			}
+			info, err := ssh.KeyImport(args[0], name, force)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("imported %s\n", info.Path)
+			fmt.Printf("fingerprint: %s\n", info.Fingerprint)
+			if info.Comment != "" {
+				fmt.Printf("comment:     %s\n", info.Comment)
+			}
+			fmt.Println("next: nssh key list")
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "file name inside ~/.ssh (default: the source name)")
+	cmd.Flags().BoolVar(&force, "force", false, "replace an existing file in ~/.ssh")
+	return cmd
+}
+
+func newKeyFindCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "find",
+		Short: "Search the home directory for keys nssh does not show yet",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := ssh.Require("ssh-keygen"); err != nil {
+				return err
+			}
+			found, err := ssh.FindExistingKeys()
+			if err != nil {
+				return err
+			}
+			if len(found) == 0 {
+				fmt.Println("no unlisted private keys found under the home directory")
+				return nil
+			}
+			fmt.Printf("found %d key(s) not in the inventory:\n\n", len(found))
+			for _, p := range found {
+				fmt.Printf("  %s\n", p)
+			}
+			fmt.Println("\nnext: nssh key import <path>")
 			return nil
 		},
 	}
