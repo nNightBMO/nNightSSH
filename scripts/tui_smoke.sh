@@ -41,11 +41,16 @@ if sshd_up; then
     cp /tmp/opencode/sshd-test/clientkey.pub "$OUTDIR/clientkey.pub" 2>/dev/null || true
     chmod 600 "$OUTDIR/clientkey" 2>/dev/null || true
     # Encrypted identity for the Sessions passphrase prompt scenario.
+    # The key is regenerated every run, so the matching authorized_keys line
+    # must be replaced too (checking by comment alone would keep the stale
+    # key of a previous run and authentication would fail).
     rm -f "$OUTDIR/enckey" "$OUTDIR/enckey.pub"
     ssh-keygen -q -t ed25519 -f "$OUTDIR/enckey" -N secretpass -C enc@smoke
-    if ! grep -q "enc@smoke" /tmp/opencode/sshd-test/authorized_keys 2>/dev/null; then
-        cat "$OUTDIR/enckey.pub" >> /tmp/opencode/sshd-test/authorized_keys
-    fi
+    AK=/tmp/opencode/sshd-test/authorized_keys
+    grep -v "enc@smoke" "$AK" > "$AK.tmp" 2>/dev/null || true
+    cat "$OUTDIR/enckey.pub" >> "$AK.tmp"
+    chmod 600 "$AK.tmp"
+    mv "$AK.tmp" "$AK"
     "$NSSH" add --name enc-e2e --hostname 127.0.0.1 --user nnight --port 2222 \
         --identity "$OUTDIR/enckey" --tags test >/dev/null
 else
