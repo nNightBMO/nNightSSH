@@ -2,11 +2,13 @@ package tui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"nssh/internal/host"
+	"nssh/internal/scan"
 )
 
 func kEsc() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyEsc} }
@@ -214,5 +216,72 @@ func TestQuitConfirmsWhileJobRuns(t *testing.T) {
 	press(t, b, kRune('q'))
 	if b.quitting {
 		t.Fatal("a new q after another key must confirm again")
+	}
+}
+
+func kCtrlAt() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyCtrlAt} }
+
+// feedNav runs a command and feeds only its navMsg into the app (the
+// way the runtime would), without triggering the target screen's work.
+func feedNav(t *testing.T, a *App, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	msg := cmd()
+	if msg == nil {
+		return
+	}
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		if _, isNav := msg.(navMsg); isNav {
+			a.Update(msg)
+		}
+		return
+	}
+	for _, c := range batch {
+		m := c()
+		if _, isNav := m.(navMsg); isNav {
+			a.Update(m)
+		}
+	}
+}
+
+// Three presses of Ctrl+ё (byte 0x00 → "ctrl+@") inside the window open
+// the whole-network scan; two presses or a spaced-out third do not.
+func TestTripleCtrlAtOpensWholeNetworkScan(t *testing.T) {
+	a := newApp("test")
+
+	pressAt := func() tea.Cmd {
+		_, cmd := a.Update(kCtrlAt())
+		return cmd
+	}
+	feedNav(t, a, pressAt())
+	feedNav(t, a, pressAt())
+	if a.current != screenHome {
+		t.Fatalf("two presses must not navigate, current=%v", a.current)
+	}
+	feedNav(t, a, pressAt())
+	if a.current != screenScan {
+		t.Fatalf("three presses must open the scan screen, current=%v", a.current)
+	}
+	if sc, ok := a.payload.(scan.Scope); !ok || sc != scan.ScopeAll {
+		t.Fatalf("payload = %v, want scan.ScopeAll", a.payload)
+	}
+}
+
+func TestTripleCtrlAtWindowExpires(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(kCtrlAt())
+	_, _ = a.Update(kCtrlAt())
+	// The second press is too old: the counter must restart.
+	a.ctrlAt = time.Now().Add(-2 * triplePressWindow)
+	_, cmd := a.Update(kCtrlAt())
+	feedNav(t, a, cmd)
+	if a.current != screenHome {
+		t.Fatalf("a stale third press must not navigate, current=%v", a.current)
+	}
+	if a.ctrlCount != 1 {
+		t.Fatalf("ctrlCount = %d, want 1 after the window reset", a.ctrlCount)
 	}
 }

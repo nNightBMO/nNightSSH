@@ -35,6 +35,7 @@ var homeMenu = []menuItem{
 	{label: "Snippets", key: "s", target: screenSnippets},
 	{label: "History", key: "y", target: screenHistory},
 	{label: "Keys", key: "k", target: screenKeys},
+	{label: "Scan network", key: "n", target: screenScan},
 }
 
 func (s *homeScreen) title() string { return "Home" }
@@ -130,7 +131,7 @@ func (s *homeScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		case "enter":
 			item := homeMenu[s.cursor]
 			return nav(item.target, nil), true
-		case "h", "c", "x", "s", "y", "k":
+		case "h", "c", "x", "s", "y", "k", "n":
 			for i, item := range homeMenu {
 				if item.key == m.String() {
 					s.cursor = i
@@ -183,7 +184,7 @@ func (s *homeScreen) helpLines() [][2]string {
 	return [][2]string{
 		{"↑/↓", "navigate"},
 		{"enter", "open selection"},
-		{"h c x s y k", "jump directly"},
+		{"h c x s y k n", "jump directly"},
 		{"?", "toggle help"},
 		{"esc/q", "quit"},
 	}

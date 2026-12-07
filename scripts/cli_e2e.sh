@@ -124,6 +124,24 @@ else
     bad key-import-dup "$(cat "$OUTDIR/import2.log")"
 fi
 
+# --- network scan: the fixture sshd answers on 127.0.0.1:2222 ---------------
+
+if "$NSSH" scan --target 127.0.0.1 --ports 2222 --timeout 500ms >"$OUTDIR/netscan.log" 2>&1 &&
+        grep -q '127.0.0.1:2222' "$OUTDIR/netscan.log" &&
+        grep -q 'SSH service(s) found' "$OUTDIR/netscan.log"; then
+    ok net-scan
+else
+    bad net-scan "$(cat "$OUTDIR/netscan.log")"
+fi
+# an invalid port list must fail with an actionable message
+if "$NSSH" scan --target 127.0.0.1 --ports nope >"$OUTDIR/netscan2.log" 2>&1; then
+    bad net-scan-badports "invalid --ports unexpectedly accepted"
+elif grep -q 'invalid port' "$OUTDIR/netscan2.log"; then
+    ok net-scan-badports
+else
+    bad net-scan-badports "$(cat "$OUTDIR/netscan2.log")"
+fi
+
 # --- history journal (scp + fwd kinds recorded) ----------------------------
 if "$NSSH" history >"$OUTDIR/history.log" 2>&1 &&
         grep -q 'scp' "$OUTDIR/history.log" &&

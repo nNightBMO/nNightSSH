@@ -46,6 +46,7 @@ commands, and gives you a TUI plus a fast CLI for connecting.`,
 	root.AddCommand(newExecCmd())
 	root.AddCommand(newHistoryCmd())
 	root.AddCommand(newKeyCmd())
+	root.AddCommand(newScanCmd())
 	root.AddCommand(newSnippetsCmd())
 	root.AddCommand(newDoCmd())
 	root.AddCommand(newCPCmd())

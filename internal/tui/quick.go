@@ -37,6 +37,12 @@ func (s *quickScreen) title() string { return "Quick connect" }
 
 func (s *quickScreen) onShow(a *App) tea.Cmd {
 	s.offerSave = nil
+	// A payload (e.g. a target picked on the scan screen) prefills the
+	// input; without one the previous text stays as it was.
+	if t, ok := a.payload.(string); ok && t != "" {
+		s.input.SetValue(t)
+		s.input.CursorEnd()
+	}
 	s.input.Focus()
 	return textinput.Blink
 }

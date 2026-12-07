@@ -19,6 +19,9 @@ used to.
 - **Keys & agent** — generate, list, show, delete keys; **import a key that
   already exists** somewhere under your home directory; load into `ssh-agent`;
   fetch and trust host keys (`ssh-keyscan`), pin a fingerprint per host.
+- **Network scan** — find SSH servers on your LAN (`nssh scan`) or on every
+  subnet of every interface (`nssh scan --all`); only ports that really answer
+  with an SSH banner are reported, one click from the result to quick connect.
 - **Prepared commands (snippets)** — run one command on many hosts
   (`nssh do <snippet> <host...>`).
 - **Connection history** — every connect/exec/scp/fwd run is journaled and can
@@ -68,6 +71,7 @@ nssh cp ./build.tgz web:/tmp/       # copy files
 nssh do uptime web db               # run a snippet on several hosts
 nssh key scan github.com            # fetch host keys
 nssh key import ~/keys/deploy       # register an existing key
+nssh scan                           # find SSH servers on the local network
 ```
 
 ## CLI
@@ -86,6 +90,7 @@ nssh snippets list|add|rm|edit    manage snippets
 nssh cp <src> <dst>               copy local→host / host→local / host→host
 nssh fwd <host> [--spec] start|stop|list   port-forward tunnels
 nssh key gen|list|import|find|add|rm|show|scan|known   keys and known_hosts
+nssh scan [--all] [--target R] [--ports P] [--timeout T]   find SSH servers on the network
 nssh history [--limit n] [--search s]      connection history
 nssh config init|export           write ~/.ssh/config block / export JSON
 nssh version                      version (injected via ldflags)
@@ -109,6 +114,7 @@ Running `nssh` with no arguments opens the TUI (bubbletea):
 | **Keys**      | keys + agent: gen, `i` import an existing key, add/remove agent, rm |
 | **Snippets**  | prepared commands; enter → pick hosts → run in log               |
 | **History**   | journal; enter = reconnect, `d` delete entry, `x` clear          |
+| **Scan**      | live sweep for SSH servers; enter = connect, `a` = add to inventory, `t` = lan/all scope |
 | **Log**       | live output of any operation; `enter`/`esc` back                  |
 | **Help**      | `?` — key table for the current screen                           |
 
@@ -125,7 +131,7 @@ are the exception: there your keystrokes belong to the field / remote shell.
 | `?`       | show/hide the full key table of the current screen                 |
 | `enter`   | select / confirm                                                   |
 
-Per-screen keys are shown in the footer and in the `?` table: `h c x s y k`
+Per-screen keys are shown in the footer and in the `?` table: `h c x s y k n`
 jump straight from Home, list screens use `n` new / `e` edit / `d` delete /
 `r` refresh / `/` filter, `enter` opens the selection. An input (filter,
 form field, quick connect) captures `q` and `?` as text — `esc` leaves it.

@@ -149,6 +149,30 @@ key:esc
 key:ctrl-c
 EOF
 
+# network scan screen opened from the home menu (n)
+cat > "$OUTDIR/s_scan.keys" <<'EOF'
+key:n
+--- 2.5
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+# hidden whole-network scan: Ctrl+ё (byte 0x00) pressed three times —
+# must land on the scan screen with the "every interface" scope
+cat > "$OUTDIR/s_scanall.keys" <<'EOF'
+--- 1.5
+raw:\x00
+--- 0.2
+raw:\x00
+--- 0.2
+raw:\x00
+--- 2.5
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
 # import a key that already exists under $HOME but is not in ~/.ssh
 cat > "$OUTDIR/s_keyimport.keys" <<'EOF'
 key:k
@@ -299,6 +323,9 @@ run_case help    "$OUTDIR/s_help.keys"    --expect 'keys:' --expect 'navigate' -
 run_case form    "$OUTDIR/s_form.keys"    --expect 'saved formtest' --expect 'form-host.example.com' -- "$NSSH"
 run_case keys    "$OUTDIR/s_keys.keys"    --expect 'agent:' --expect 'id_ed25519_smoke' -- "$NSSH"
 run_case history "$OUTDIR/s_history.keys" --expect 'History' -- "$NSSH"
+run_case scan    "$OUTDIR/s_scan.keys"    --expect 'scope:' --expect 'probes' --expect 'menu:' -- "$NSSH"
+run_case scanall "$OUTDIR/s_scanall.keys" --interval 0.2 \
+    --expect 'every interface' --expect 'probes' -- "$NSSH"
 run_case keyimport "$OUTDIR/s_keyimport.keys" \
     --expect 'not in the inventory' --expect 'imported id_extra' -- "$NSSH"
 # \x1b[?1049l is written by bubbletea only on a clean quit (not SIGKILL)

@@ -6,11 +6,18 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"nssh/internal/scan"
 )
+
+// triplePressWindow is the maximum gap between the repeated presses of
+// the hidden whole-network scan shortcut (Ctrl+ё ×3).
+const triplePressWindow = 600 * time.Millisecond
 
 // screenID identifies a screen in the router.
 type screenID int
@@ -26,6 +33,7 @@ const (
 	screenSnippets
 	screenHistory
 	screenSessions
+	screenScan
 )
 
 // screen is one TUI screen. update returns whether the message was
@@ -66,6 +74,10 @@ type App struct {
 	quitting      bool
 	quitArmed     bool // "press q/esc again" confirmation while busy
 
+	// Triple-press bookkeeping of the hidden whole-network scan shortcut.
+	ctrlCount int
+	ctrlAt    time.Time
+
 	// agentStatus is filled asynchronously for the Home screen.
 	agentStatus string
 	agentOK     bool
@@ -99,6 +111,7 @@ func newApp(version string) *App {
 	a.screens[screenSnippets] = newSnippetsScreen()
 	a.screens[screenHistory] = newHistoryScreen()
 	a.screens[screenSessions] = newSessionsScreen()
+	a.screens[screenScan] = newScanScreen()
 	return a
 }
 
@@ -243,6 +256,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd, _ := a.screens[screenSessions].update(a, m)
 		return a, cmd
 
+	case scanEventMsg, scanClosedMsg, scanPlanMsg:
+		// The scan event chain also keeps running while another screen is
+		// open (the sweep is independent of what is on display).
+		cmd, _ := a.screens[screenScan].update(a, m)
+		return a, cmd
+
 	case tea.KeyMsg:
 		// Any key other than a quit key disarms the confirmation.
 		if k := m.String(); k != "q" && k != "esc" {
@@ -253,6 +272,28 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.String() == "ctrl+c" && !a.rawKeys() {
 			a.quitting = true
 			return a, tea.Quit
+		}
+		// Hidden shortcut — kept as a code comment on purpose: it is not
+		// in the README and not in the in-app help table. Pressing
+		// Ctrl+ё three times in a row (Ctrl+` on an English layout; the
+		// key sends byte 0x00, which bubbletea reports as "ctrl+@")
+		// opens the whole-network scan: every subnet of every interface,
+		// not just the local network. Three presses within ~600 ms.
+		if m.String() == "ctrl+@" && !a.rawKeys() {
+			now := time.Now()
+			if now.Sub(a.ctrlAt) > triplePressWindow {
+				a.ctrlCount = 0
+			}
+			a.ctrlCount++
+			a.ctrlAt = now
+			if a.ctrlCount >= 3 {
+				a.ctrlCount = 0
+				return a, tea.Batch(
+					nav(screenScan, scan.ScopeAll),
+					a.setStatus("scanning every interface…", false),
+				)
+			}
+			return a, nil
 		}
 		// Global keys first only when the current screen did not consume
 		// them — screens see the message first.
