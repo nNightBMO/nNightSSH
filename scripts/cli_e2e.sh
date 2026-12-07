@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# CLI E2E against the throwaway sshd (§8): add → status → exec → cp → fwd
+# → key scan, plus history journal checks. Isolated HOME/config.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NSSH="$ROOT/bin/nssh"
+OUTDIR="${TMPDIR:-/tmp}/nssh-cli-e2e"
+SSHD_PIDF=/tmp/opencode/sshd-test/sshd.pid
+
+if ! [ -f "$SSHD_PIDF" ] || ! kill -0 "$(cat "$SSHD_PIDF" 2>/dev/null)" 2>/dev/null; then
+    echo "SKIP: test sshd not running on 127.0.0.1:2222"
+    exit 0
+fi
+
+rm -rf "$OUTDIR"
+mkdir -p "$OUTDIR"
+export HOME="$OUTDIR/home"
+export XDG_CONFIG_HOME="$OUTDIR/config"
+mkdir -p "$HOME/.ssh"
+
+# fixture: trusted host key + the E2E client key
+# NOTE: OpenSSH resolves the home directory from passwd and ignores $HOME,
+# so the fixture host key must be trusted in the real ~/.ssh/known_hosts
+# (system-ssh operations: status/exec/cp/fwd).
+REAL_HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
+mkdir -p "$REAL_HOME/.ssh"
+ssh-keygen -R "[127.0.0.1]:2222" -f "$REAL_HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
+ssh-keyscan -T 3 -p 2222 127.0.0.1 >> "$REAL_HOME/.ssh/known_hosts" 2>/dev/null
+ssh-keyscan -T 3 -p 2222 127.0.0.1 >> "$HOME/.ssh/known_hosts" 2>/dev/null
+CLIENTKEY=/tmp/opencode/sshd-test/clientkey
+
+pass=0
+fail=0
+ok()   { echo "PASS $1"; pass=$((pass+1)); }
+bad()  { echo "FAIL $1"; shift; sed 's/^/    /' <<<"$*"; fail=$((fail+1)); }
+
+echo "== CLI E2E (isolated HOME=$HOME) =="
+
+# --- add + list ------------------------------------------------------------
+if "$NSSH" add --name e2e --hostname 127.0.0.1 --user nnight --port 2222 \
+        --identity "$CLIENTKEY" --tags test >"$OUTDIR/add.log" 2>&1 &&
+        "$NSSH" list | grep -q e2e; then
+    ok add-list
+else
+    bad add-list "$(cat "$OUTDIR/add.log")"
+fi
+
+# --- status ----------------------------------------------------------------
+if "$NSSH" status e2e >"$OUTDIR/status.log" 2>&1 && grep -q '●' "$OUTDIR/status.log"; then
+    ok status
+else
+    bad status "$(cat "$OUTDIR/status.log")"
+fi
+
+# --- exec ------------------------------------------------------------------
+if "$NSSH" exec e2e -- echo E2E_EXEC_OK >"$OUTDIR/exec.log" 2>&1 &&
+        grep -q E2E_EXEC_OK "$OUTDIR/exec.log"; then
+    ok exec
+else
+    bad exec "$(cat "$OUTDIR/exec.log")"
+fi
+
+# --- cp: local → host → local ---------------------------------------------
+echo "payload-$RANDOM-$RANDOM" > "$OUTDIR/up.txt"
+if "$NSSH" cp "$OUTDIR/up.txt" "e2e:/tmp/nssh-e2e-up.txt" >"$OUTDIR/cp1.log" 2>&1 &&
+        "$NSSH" cp "e2e:/tmp/nssh-e2e-up.txt" "$OUTDIR/down.txt" >"$OUTDIR/cp2.log" 2>&1 &&
+        cmp -s "$OUTDIR/up.txt" "$OUTDIR/down.txt"; then
+    ok cp-roundtrip
+else
+    bad cp-roundtrip "$(cat "$OUTDIR/cp1.log" "$OUTDIR/cp2.log")"
+fi
+
+# --- fwd: start → port open → list → stop → port closed --------------------
+FWD_PORT=15999
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$FWD_PORT") 2>/dev/null && exec 3>&- && return 0; return 1; }
+
+"$NSSH" fwd e2e --spec "local:127.0.0.1:${FWD_PORT}:127.0.0.1:2222" start \
+    >"$OUTDIR/fwd-start.log" 2>&1
+fwd_started=0
+if port_open; then fwd_started=1; fi
+
+if [ "$fwd_started" = 1 ] &&
+        "$NSSH" fwd list >"$OUTDIR/fwd-list.log" 2>&1 &&
+        grep -q e2e "$OUTDIR/fwd-list.log" &&
+        grep -q -- "-L127.0.0.1:${FWD_PORT}" "$OUTDIR/fwd-list.log"; then
+    ok fwd-start-list
+else
+    bad fwd-start-list "$(cat "$OUTDIR/fwd-start.log" "$OUTDIR/fwd-list.log" 2>/dev/null)"
+fi
+
+if "$NSSH" fwd e2e stop >"$OUTDIR/fwd-stop.log" 2>&1; then
+    # give the listener a moment to disappear
+    for _ in 1 2 3 4 5; do port_open || break; sleep 0.3; done
+    if ! port_open; then ok fwd-stop; else bad fwd-stop "port $FWD_PORT still open"; fi
+else
+    bad fwd-stop "$(cat "$OUTDIR/fwd-stop.log")"
+fi
+
+# --- key scan --------------------------------------------------------------
+if "$NSSH" key scan 127.0.0.1 -p 2222 >"$OUTDIR/scan.log" 2>&1 &&
+        grep -qE 'ssh-(ed25519|rsa|ecdsa)' "$OUTDIR/scan.log"; then
+    ok key-scan
+else
+    bad key-scan "$(cat "$OUTDIR/scan.log")"
+fi
+
+# --- history journal (scp + fwd kinds recorded) ----------------------------
+if "$NSSH" history >"$OUTDIR/history.log" 2>&1 &&
+        grep -q 'scp' "$OUTDIR/history.log" &&
+        grep -q 'fwd' "$OUTDIR/history.log"; then
+    ok history-kinds
+else
+    bad history-kinds "$(cat "$OUTDIR/history.log")"
+fi
+
+# --- cleanup ---------------------------------------------------------------
+"$NSSH" exec e2e -- rm -f /tmp/nssh-e2e-up.txt >/dev/null 2>&1 || true
+"$NSSH" fwd e2e stop >/dev/null 2>&1 || true
+
+echo
+echo "passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]

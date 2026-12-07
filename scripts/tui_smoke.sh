@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# TUI smoke tests: real pty, scripted keys, isolated HOME/config.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PTY="$ROOT/scripts/pty_run.py"
+OUTDIR="${TMPDIR:-/tmp}/nssh-tui-smoke"
+mkdir -p "$OUTDIR"
+
+export HOME="$OUTDIR/home"
+export XDG_CONFIG_HOME="$OUTDIR/config"
+rm -rf "$HOME" "$XDG_CONFIG_HOME"
+mkdir -p "$HOME"
+
+# fixture: the developer environment runs a throwaway sshd for E2E checks
+SSHD_PIDF=/tmp/opencode/sshd-test/sshd.pid
+sshd_up() {
+    [ -f "$SSHD_PIDF" ] && kill -0 "$(cat "$SSHD_PIDF" 2>/dev/null)" 2>/dev/null
+}
+
+# --- fixture: hosts, snippets, keys, trusted host key -----------------------
+NSSH="$ROOT/bin/nssh"
+"$NSSH" add --name e2e --hostname 127.0.0.1 --user nnight --port 2222 \
+    --identity "$OUTDIR/clientkey" --tags test >/dev/null
+"$NSSH" add --name prod-web --hostname 10.0.0.5 --user deploy --tags prod,web \
+    --description "Main web server" >/dev/null
+"$NSSH" snippets add --name uptime --cmd "uptime" --description "show load" >/dev/null
+"$NSSH" key gen --name smoke -C smoke@test >/dev/null
+mkdir -p "$HOME/.ssh"
+if sshd_up; then
+    ssh-keyscan -T 3 -p 2222 127.0.0.1 >> "$HOME/.ssh/known_hosts" 2>/dev/null
+    # OpenSSH reads the passwd home (ignores $HOME): refresh the fixture
+    # entry in the real known_hosts so system-ssh paths (quick, snippet)
+    # trust the current throwaway host key.
+    REAL_HOME=$(getent passwd "$(id -u)" | cut -d: -f6)
+    mkdir -p "$REAL_HOME/.ssh"
+    ssh-keygen -R "[127.0.0.1]:2222" -f "$REAL_HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
+    ssh-keyscan -T 3 -p 2222 127.0.0.1 >> "$REAL_HOME/.ssh/known_hosts" 2>/dev/null
+    # Use the E2E client key prepared by the developer environment.
+    cp /tmp/opencode/sshd-test/clientkey "$OUTDIR/clientkey" 2>/dev/null || true
+    cp /tmp/opencode/sshd-test/clientkey.pub "$OUTDIR/clientkey.pub" 2>/dev/null || true
+    chmod 600 "$OUTDIR/clientkey" 2>/dev/null || true
+    # Encrypted identity for the Sessions passphrase prompt scenario.
+    rm -f "$OUTDIR/enckey" "$OUTDIR/enckey.pub"
+    ssh-keygen -q -t ed25519 -f "$OUTDIR/enckey" -N secretpass -C enc@smoke
+    if ! grep -q "enc@smoke" /tmp/opencode/sshd-test/authorized_keys 2>/dev/null; then
+        cat "$OUTDIR/enckey.pub" >> /tmp/opencode/sshd-test/authorized_keys
+    fi
+    "$NSSH" add --name enc-e2e --hostname 127.0.0.1 --user nnight --port 2222 \
+        --identity "$OUTDIR/enckey" --tags test >/dev/null
+else
+    echo "WARN: test sshd not running on 127.0.0.1:2222 — skipping connect scenarios"
+fi
+
+pass=0
+fail=0
+
+run_case() {
+    local name="$1" script="$2"
+    shift 2
+    local log="$OUTDIR/${name}.log"
+    if python3 "$PTY" --script "$script" --out "$log" "$@" > "$OUTDIR/${name}.result" 2>&1; then
+        echo "PASS $name"
+        pass=$((pass+1))
+    else
+        echo "FAIL $name"
+        sed 's/^/    /' "$OUTDIR/${name}.result"
+        fail=$((fail+1))
+    fi
+}
+
+# --- scenario scripts -------------------------------------------------------
+
+cat > "$OUTDIR/s_home.keys" <<'EOF'
+--- 1.5
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_hosts.keys" <<'EOF'
+key:h
+--- 1.5
+key:enter
+--- 1.5
+key:esc
+--- 0.5
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_help.keys" <<'EOF'
+--- 1
+raw:?
+--- 1
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_form.keys" <<'EOF'
+key:h
+--- 1.5
+key:n
+--- 1
+type:formtest
+--- 0.4
+type:form-host.example.com
+--- 0.4
+type:deploy
+--- 0.4
+key:ctrl-s
+--- 2
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_snippet.keys" <<'EOF'
+key:s
+--- 1.5
+key:enter
+--- 1
+type:e2e
+--- 0.5
+key:enter
+--- 3
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_keys.keys" <<'EOF'
+key:k
+--- 1.5
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_history.keys" <<'EOF'
+key:y
+--- 1.5
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_quick.keys" <<'EOF'
+key:c
+--- 1
+type:nnight@127.0.0.1:2222 -i OUTDIR/clientkey
+--- 0.5
+key:enter
+--- 3
+type:exit
+--- 3
+key:ctrl-c
+EOF
+sed -i "s|OUTDIR/clientkey|$OUTDIR/clientkey|" "$OUTDIR/s_quick.keys"
+
+cat > "$OUTDIR/s_sessions.keys" <<'EOF'
+key:x
+--- 1.5
+key:ctrl-n
+--- 0.5
+type:e2e
+--- 0.5
+key:enter
+--- 3
+type:echo NSSH_PANE1
+--- 2
+key:ctrl-n
+--- 0.5
+type:e2e
+--- 0.5
+key:enter
+--- 3
+type:echo NSSH_PANE2
+--- 2
+key:ctrl-left
+--- 0.5
+type:echo NSSH_FOCUS
+--- 2
+key:ctrl-q
+--- 0.5
+key:ctrl-q
+--- 1
+key:ctrl-c
+EOF
+
+cat > "$OUTDIR/s_pass.keys" <<'EOF'
+key:x
+--- 1.5
+key:ctrl-n
+--- 0.5
+type:enc-e2e
+--- 0.5
+key:enter
+--- 1.5
+type:secretpass
+--- 3
+type:echo ENC_OK
+--- 2
+key:ctrl-q
+--- 0.3
+key:ctrl-q
+--- 1
+key:ctrl-c
+EOF
+
+# --- run --------------------------------------------------------------------
+
+echo "== TUI smoke (isolated HOME=$HOME) =="
+run_case home    "$OUTDIR/s_home.keys"    --expect 'nNightSSH' --expect 'menu:' --expect 'ssh-agent' -- "$NSSH"
+run_case hosts   "$OUTDIR/s_hosts.keys"   --expect 'Hosts' --expect 'prod-web' --expect 'Host · e2e' --expect 'address' -- "$NSSH"
+run_case help    "$OUTDIR/s_help.keys"    --expect 'keys:' --expect 'navigate' -- "$NSSH"
+run_case form    "$OUTDIR/s_form.keys"    --expect 'saved formtest' --expect 'form-host.example.com' -- "$NSSH"
+run_case keys    "$OUTDIR/s_keys.keys"    --expect 'agent:' --expect 'id_ed25519_smoke' -- "$NSSH"
+run_case history "$OUTDIR/s_history.keys" --expect 'History' -- "$NSSH"
+
+if sshd_up; then
+    run_case snippet "$OUTDIR/s_snippet.keys" --expect 'snippet uptime' --expect 'load average' -- "$NSSH"
+    run_case quick   "$OUTDIR/s_quick.keys"   --expect 'session ok' -- "$NSSH"
+    run_case sessions "$OUTDIR/s_sessions.keys" --timeout 60 \
+        --expect 'Sessions' --expect 'NSSH_PANE1' --expect 'NSSH_PANE2' \
+        --expect 'NSSH_FOCUS' -- "$NSSH"
+    run_case passphrase "$OUTDIR/s_pass.keys" --timeout 60 \
+        --expect 'Encrypted identity' --expect 'ENC_OK' -- "$NSSH"
+fi
+
+# inventory must contain the host created through the TUI form
+if "$NSSH" list | grep -q formtest; then
+    echo "PASS form-persist"
+    pass=$((pass+1))
+else
+    echo "FAIL form-persist (host not in inventory)"
+    fail=$((fail+1))
+fi
+
+echo
+echo "passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]
