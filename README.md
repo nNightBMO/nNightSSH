@@ -13,15 +13,21 @@ used to.
 
 - **Host inventory** — names, `user@host:port`, identity, proxy jump, tags,
   descriptions, per-host port forwards; search by name/hostname/user/tag.
-- **Quick connect** — `nssh user@host:port` without touching the inventory.
+- **Quick connect** — `nssh user@host:port` without touching the inventory;
+  in the TUI the network scan lives in the same screen (`tab` opens the
+  scan panel).
 - **Multiple sessions in one terminal** — split panes (vertical/horizontal),
   focus cycling, per-pane scrollback, passphrase prompt for encrypted keys.
 - **Keys & agent** — generate, list, show, delete keys; **import a key that
-  already exists** somewhere under your home directory; load into `ssh-agent`;
-  fetch and trust host keys (`ssh-keyscan`), pin a fingerprint per host.
+  already exists** somewhere under your home directory (an encrypted key
+  asks for its passphrase); load into `ssh-agent` (again with a passphrase
+  prompt for encrypted keys); fetch and trust host keys (`ssh-keyscan`),
+  pin a fingerprint per host.
 - **Network scan** — find SSH servers on your LAN (`nssh scan`) or on every
   subnet of every interface (`nssh scan --all`); only ports that really answer
   with an SSH banner are reported, one click from the result to quick connect.
+- **Full mouse support** — click menus, list rows, form fields and session
+  panes; the wheel scrolls lists and pane scrollback.
 - **Prepared commands (snippets)** — run one command on many hosts
   (`nssh do <snippet> <host...>`).
 - **Connection history** — every connect/exec/scp/fwd run is journaled and can
@@ -108,13 +114,12 @@ Running `nssh` with no arguments opens the TUI (bubbletea):
 | **Home**      | menu, ssh-agent status, recent hosts                             |
 | **Hosts**     | inventory with filter (`/`), lazy `●`/`○` status, `n` new host   |
 | **Detail**    | all fields; enter=connect, `e` edit, `d` delete, `c` copy URL     |
-| **Quick**     | free-form `user@host[:port] [-i key] [-p port]` connect          |
+| **Quick**     | free-form `user@host[:port] [-i key] [-p port]` connect + embedded network scan (`tab`) |
 | **Form**      create/edit host (validation, auto-name from hostname)   |
 | **Sessions**  | split-pane live SSH sessions (see below)                         |
-| **Keys**      | keys + agent: gen, `i` import an existing key, add/remove agent, rm |
+| **Keys**      | keys + agent: gen, `i` import an existing key (passphrase prompt), add/remove agent, rm |
 | **Snippets**  | prepared commands; enter → pick hosts → run in log               |
 | **History**   | journal; enter = reconnect, `d` delete entry, `x` clear          |
-| **Scan**      | live sweep for SSH servers; enter = connect, `a` = add to inventory, `t` = lan/all scope |
 | **Log**       | live output of any operation; `enter`/`esc` back                  |
 | **Help**      | `?` — key table for the current screen                           |
 
@@ -131,10 +136,23 @@ are the exception: there your keystrokes belong to the field / remote shell.
 | `?`       | show/hide the full key table of the current screen                 |
 | `enter`   | select / confirm                                                   |
 
-Per-screen keys are shown in the footer and in the `?` table: `h c x s y k n`
+Per-screen keys are shown in the footer and in the `?` table: `h c x s y k`
 jump straight from Home, list screens use `n` new / `e` edit / `d` delete /
 `r` refresh / `/` filter, `enter` opens the selection. An input (filter,
 form field, quick connect) captures `q` and `?` as text — `esc` leaves it.
+
+### Mouse
+
+The TUI is fully mouse-operable (clicks and wheel; no motion tracking):
+
+| Action                      | Effect                                            |
+|-----------------------------|---------------------------------------------------|
+| click a Home menu row       | open that screen                                  |
+| click a list row            | select it; a second click on the same row = `enter` |
+| click a form field / input  | focus it and place the caret at the click         |
+| click a scan result row     | select it; a double click puts it into the input  |
+| click a session pane        | focus that pane (focus follows the mouse)         |
+| wheel                       | lists move like `↑`/`↓`; a live pane scrolls its scrollback |
 
 ### Sessions (split panes)
 
@@ -212,9 +230,10 @@ make release    # 6 cross-built binaries in dist/
 ```
 
 Tests use an isolated config dir (no touching your real `~/.config/nssh`);
-`scripts/tui_smoke.sh` drives the TUI over a PTY (11 scenarios), and
-`scripts/cli_e2e.sh` runs the full CLI chain (add → status → exec → cp → fwd →
-key scan) against a throwaway sshd.
+`scripts/tui_smoke.sh` drives the TUI over a PTY (22 scenarios — including
+mouse clicks and the passphrase prompt), and `scripts/cli_e2e.sh` runs the
+full CLI chain (add → status → exec → cp → fwd → key scan → key import)
+against a throwaway sshd.
 
 Project layout: `cmd/nssh` (entry), `internal/cli` (cobra commands),
 `internal/tui` (bubbletea screens), `internal/session` (Go SSH client +

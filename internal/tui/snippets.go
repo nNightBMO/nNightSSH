@@ -196,6 +196,36 @@ func (s *snippetsScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	return cmd, true
 }
 
+// onMouse selects the snippet under the cursor (a double click opens the
+// "run on hosts" prompt, the enter action); in an input mode it places
+// the text caret inside the field.
+func (s *snippetsScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	row := bodyRow(m)
+	if s.mode != snipBrowse {
+		if row == 2 { // the input line under the mode title
+			s.input.Focus()
+			s.input.SetCursor(clickOffset(m.X, 0, s.input.Value()))
+			return textinput.Blink, true
+		}
+		return nil, false
+	}
+	hit, double := listClick(&s.list, a, m)
+	if !hit {
+		return nil, false
+	}
+	if double {
+		if sn, ok := s.selected(); ok {
+			s.mode = snipRun
+			s.input.SetValue("")
+			s.input.Placeholder = "host names (space-separated) or 'all'"
+			s.input.Focus()
+			s.pending = sn
+			return textinput.Blink, true
+		}
+	}
+	return nil, true
+}
+
 type snipSavedMsg struct{ name string }
 
 // submit advances the input modes: run → start job, new → name then

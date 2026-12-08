@@ -40,6 +40,15 @@ const (
 	keyBrowse keyMode = iota
 	keyGenName
 	keyImportPick
+	keyPass
+)
+
+// keyPassAction says what the pending passphrase is for.
+type keyPassAction int
+
+const (
+	keyPassImport keyPassAction = iota
+	keyPassAgent
 )
 
 type keysScreen struct {
@@ -55,6 +64,12 @@ type keysScreen struct {
 	// Candidates for "import an existing key" (keyImportPick mode).
 	cand       []string
 	candCursor int
+
+	// Passphrase prompt (keyPass mode) for an encrypted import or agent
+	// load; passPath is the key it belongs to.
+	pass       textinput.Model
+	passAction keyPassAction
+	passPath   string
 }
 
 func newKeysScreen() *keysScreen {
@@ -62,7 +77,13 @@ func newKeysScreen() *keysScreen {
 	ti.Prompt = ""
 	ti.Placeholder = "key name suffix (empty = default id_ed25519)"
 	ti.CharLimit = 64
-	return &keysScreen{input: ti}
+	pi := textinput.New()
+	pi.Prompt = ""
+	pi.Placeholder = "passphrase"
+	pi.EchoMode = textinput.EchoPassword
+	pi.EchoCharacter = '•'
+	pi.CharLimit = 512
+	return &keysScreen{input: ti, pass: pi}
 }
 
 func (s *keysScreen) title() string {
@@ -71,6 +92,8 @@ func (s *keysScreen) title() string {
 		return "Keys · generate"
 	case keyImportPick:
 		return "Keys · import"
+	case keyPass:
+		return "Keys · passphrase"
 	}
 	return "Keys"
 }
@@ -152,6 +175,9 @@ func (s *keysScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case tea.KeyMsg:
+		if s.mode == keyPass {
+			return s.updatePass(a, m)
+		}
 		if s.mode == keyImportPick {
 			switch m.String() {
 			case "esc":
@@ -171,7 +197,11 @@ func (s *keysScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 				return findCandidatesCmd(), true
 			case "enter":
 				if s.candCursor >= 0 && s.candCursor < len(s.cand) {
-					return importKeyCmd(s.cand[s.candCursor]), true
+					path := s.cand[s.candCursor]
+					if ssh.KeyNeedsPassphrase(path) {
+						return s.askPass(a, keyPassImport, path), true
+					}
+					return importKeyCmd(path, ""), true
 				}
 				return nil, true
 			}
@@ -227,12 +257,17 @@ func (s *keysScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		case "a":
 			if it, ok := s.selected(); ok {
 				path := it.info.Path
+				// An encrypted key is unlocked first: ssh-add would
+				// otherwise block on a prompt of its own.
+				if ssh.KeyNeedsPassphrase(path) {
+					return s.askPass(a, keyPassAgent, path), true
+				}
 				job := &logJob{
 					title:  "ssh-add " + baseName(path),
 					origin: screenKeys,
 					fn: func(emit func(string)) error {
 						emit("Loading " + path + " into ssh-agent")
-						if err := ssh.AgentAdd(path); err != nil {
+						if err := ssh.AgentAdd(path, ""); err != nil {
 							return err
 						}
 						emit("loaded")
@@ -295,8 +330,141 @@ func (s *keysScreen) selected() (keyItem, bool) {
 	return keyItem{}, false
 }
 
+// keyGenLabelWidth is the display width of the "new key name: " label in
+// front of the inline generate field (clicks compute the caret column).
+const keyGenLabelWidth = 14 // len("new key name:") + one space
+
+// onMouse maps clicks: a key row selects (double click runs the enter
+// action), a candidate row of the import picker selects it too, and the
+// input fields (passphrase, generate name) take the caret.
+func (s *keysScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	row := bodyRow(m)
+	switch s.mode {
+	case keyPass:
+		if row == 4 { // title, blank, "key: …", blank, then the field
+			s.pass.Focus()
+			s.pass.SetCursor(clickOffset(m.X, 0, s.pass.Value()))
+			return textinput.Blink, true
+		}
+		return nil, false
+
+	case keyImportPick:
+		idx := row - 2 // title + blank above the candidates
+		if idx < 0 || idx >= len(s.cand) {
+			return nil, false
+		}
+		s.candCursor = idx
+		if a.clickRow(row) { // double click imports (the enter action)
+			path := s.cand[idx]
+			if ssh.KeyNeedsPassphrase(path) {
+				return s.askPass(a, keyPassImport, path), true
+			}
+			return importKeyCmd(path, ""), true
+		}
+		return nil, true
+	}
+
+	// The inline "new key name" field sits below the list.
+	if s.mode == keyGenName {
+		inputRow := 2 + len(s.items)
+		if s.confirm != "" {
+			inputRow += 2 // blank + the delete confirmation line
+		}
+		inputRow++ // blank line before the field
+		if row == inputRow {
+			s.input.Focus()
+			s.input.SetCursor(clickOffset(m.X, keyGenLabelWidth, s.input.Value()))
+			return textinput.Blink, true
+		}
+	}
+	idx := row - 2 // agent line + blank above the rows
+	if idx < 0 || idx >= len(s.items) {
+		return nil, false
+	}
+	s.cursor = idx
+	if a.clickRow(row) { // double copy the public key (the enter action)
+		if it, ok := s.selected(); ok {
+			return tea.Batch(copyPubCmd(it.info.PubPath),
+				a.setStatus("public key of "+baseName(it.info.Path)+" copied to clipboard", false)), true
+		}
+	}
+	return nil, true
+}
+
+// askPass switches to the passphrase prompt for an encrypted key.
+func (s *keysScreen) askPass(a *App, action keyPassAction, path string) tea.Cmd {
+	s.mode = keyPass
+	s.passAction = action
+	s.passPath = path
+	s.pass.SetValue("")
+	s.pass.Focus()
+	return tea.Batch(textinput.Blink,
+		a.setStatus("passphrase required for "+baseName(path), false))
+}
+
+// cancelPass leaves the passphrase prompt for the mode it was opened from.
+func (s *keysScreen) cancelPass() {
+	s.pass.Blur()
+	if s.passAction == keyPassImport {
+		s.mode = keyImportPick
+		return
+	}
+	s.mode = keyBrowse
+}
+
+// updatePass handles the passphrase prompt: the passphrase is checked
+// against the key here (a wrong one stays on the prompt with an error),
+// then the pending import or agent load runs.
+func (s *keysScreen) updatePass(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
+	switch m.String() {
+	case "esc":
+		s.cancelPass()
+		return a.setStatus("cancelled", false), true
+	case "enter":
+		path, action := s.passPath, s.passAction
+		passphrase := s.pass.Value()
+		if err := ssh.CheckPassphrase(path, passphrase); err != nil {
+			// Stay on the prompt and let the user retype from scratch.
+			s.pass.SetValue("")
+			return a.setStatus(err.Error(), true), true
+		}
+		s.pass.Blur()
+		switch action {
+		case keyPassImport:
+			s.mode = keyImportPick
+			return importKeyCmd(path, passphrase), true
+		case keyPassAgent:
+			s.mode = keyBrowse
+			job := &logJob{
+				title:  "ssh-add " + baseName(path),
+				origin: screenKeys,
+				fn: func(emit func(string)) error {
+					emit("Loading " + path + " into ssh-agent")
+					if err := ssh.AgentAdd(path, passphrase); err != nil {
+						return err
+					}
+					emit("loaded")
+					return nil
+				},
+			}
+			return tea.Batch(nav(screenLog, job), s.load()), true
+		}
+		return nil, true
+	}
+	var cmd tea.Cmd
+	s.pass, cmd = s.pass.Update(m)
+	return cmd, true
+}
+
 func (s *keysScreen) view(a *App) string {
 	var b strings.Builder
+	if s.mode == keyPass {
+		b.WriteString(styleDim.Render("Encrypted key — enter its passphrase") + "\n\n")
+		b.WriteString(styleDim.Render("key: ") + styleKey.Render(s.passPath) + "\n\n")
+		b.WriteString(s.pass.View() + "\n\n")
+		b.WriteString(styleDim.Render("enter=confirm  esc=cancel"))
+		return b.String()
+	}
 	if s.mode == keyImportPick {
 		b.WriteString(styleDim.Render("private keys under $HOME that are not in the inventory yet:") + "\n\n")
 		for i, p := range s.cand {
@@ -318,26 +486,27 @@ func (s *keysScreen) view(a *App) string {
 		}
 	}
 	b.WriteString(agent + "\n\n")
-	if !s.loaded && len(s.items) == 0 {
+	switch {
+	case !s.loaded && len(s.items) == 0:
 		b.WriteString(styleDim.Render("loading keys…"))
-		return b.String()
-	}
-	if len(s.items) == 0 {
+	case len(s.items) == 0:
 		b.WriteString(styleDim.Render("no keys in ~/.ssh — press ") + styleKey.Render("g") +
 			styleDim.Render(" to generate one or ") + styleKey.Render("i") +
 			styleDim.Render(" to import an existing one"))
-		return b.String()
-	}
-	for i, it := range s.items {
-		cursor := "  "
-		if i == s.cursor {
-			cursor = styleSelected.Render("❯ ")
+	default:
+		for i, it := range s.items {
+			cursor := "  "
+			if i == s.cursor {
+				cursor = styleSelected.Render("❯ ")
+			}
+			b.WriteString(cursor + it.Title() + "  " + it.Description() + "\n")
 		}
-		b.WriteString(cursor + it.Title() + "  " + it.Description() + "\n")
+		if s.confirm != "" {
+			b.WriteString("\n" + styleErr.Render("press d again to delete "+baseName(s.confirm)))
+		}
 	}
-	if s.confirm != "" {
-		b.WriteString("\n" + styleErr.Render("press d again to delete "+baseName(s.confirm)))
-	}
+	// The inline "new key name" field renders even with an empty list —
+	// the empty state tells the user to press g.
 	if s.mode == keyGenName {
 		b.WriteString("\n" + styleDim.Render("new key name:") + " " + s.input.View())
 	}
@@ -345,6 +514,12 @@ func (s *keysScreen) view(a *App) string {
 }
 
 func (s *keysScreen) helpLines() [][2]string {
+	if s.mode == keyPass {
+		return [][2]string{
+			{"enter", "unlock the key"},
+			{"esc", "cancel"},
+		}
+	}
 	if s.mode == keyImportPick {
 		return [][2]string{
 			{"↑/↓", "select a key"},
@@ -378,10 +553,11 @@ func findCandidatesCmd() tea.Cmd {
 }
 
 // importKeyCmd registers one existing key (copying it into ~/.ssh when
-// it lives elsewhere) via the shared emit path of the log screen.
-func importKeyCmd(path string) tea.Cmd {
+// it lives elsewhere). passphrase unlocks an encrypted source key ("" for
+// an unencrypted one); the result arrives as keyImportedMsg or statusMsg.
+func importKeyCmd(path, passphrase string) tea.Cmd {
 	return func() tea.Msg {
-		info, err := ssh.KeyImport(path, "", false)
+		info, err := ssh.KeyImport(path, "", false, passphrase)
 		if err != nil {
 			return statusMsg{text: err.Error(), err: true}
 		}

@@ -5,16 +5,26 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"nssh/internal/ops"
+	"nssh/internal/ssh"
 	"nssh/internal/tui"
 )
 
 // Execute runs the CLI with the build-time version string.
 func Execute(version string) error {
+	// Hidden askpass helper: ssh-add has no -P flag, so an agent load of an
+	// encrypted key is handed the passphrase through SSH_ASKPASS pointing
+	// back at this binary (see internal/ssh.agentAddAskpass). Nothing else
+	// may be printed here — the output becomes the passphrase.
+	if pass, ok := os.LookupEnv(ssh.AskpassEnv); ok && pass != "" {
+		fmt.Print(pass)
+		return nil
+	}
 	return newRootCmd(version).Execute()
 }
 

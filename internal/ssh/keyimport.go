@@ -26,8 +26,10 @@ const (
 // only gets its missing .pub).
 //
 // name selects the file name inside ~/.ssh (default: the source name),
-// force replaces an existing destination.
-func KeyImport(src, name string, force bool) (KeyInfo, error) {
+// force replaces an existing destination. passphrase unlocks an encrypted
+// key ("" = the key must be unencrypted; an encrypted one then fails with
+// ErrPassphraseRequired before anything is written to disk).
+func KeyImport(src, name string, force bool, passphrase string) (KeyInfo, error) {
 	if err := Require("ssh-keygen"); err != nil {
 		return KeyInfo{}, err
 	}
@@ -60,7 +62,7 @@ func KeyImport(src, name string, force bool) (KeyInfo, error) {
 
 	// Derive the public half first: this validates the key and refuses an
 	// encrypted one before anything is written to disk.
-	pub, err := derivePublicKey(src)
+	pub, err := derivePublicKey(src, passphrase)
 	if err != nil {
 		return KeyInfo{}, err
 	}
@@ -93,31 +95,6 @@ func KeyImport(src, name string, force bool) (KeyInfo, error) {
 	return info, nil
 }
 
-// derivePublicKey runs `ssh-keygen -y` on a private key. The empty -P is
-// deliberate: it stops ssh-keygen from opening a passphrase prompt on the
-// terminal, so an encrypted key fails immediately with a message the user
-// can act on instead of hanging the CLI or the TUI.
-func derivePublicKey(path string) (string, error) {
-	out, err := run("", nil, "ssh-keygen", "-y", "-P", "", "-f", path)
-	if err != nil {
-		msg := err.Error()
-		switch {
-		case strings.Contains(msg, "passphrase"):
-			return "", fmt.Errorf(
-				"%s is encrypted — unlock it first: ssh-keygen -p -P <passphrase> -N '' -f %s", path, path)
-		case strings.Contains(msg, "not a private key"):
-			return "", fmt.Errorf("%s is not an SSH private key — pass the private key file", path)
-		default:
-			return "", fmt.Errorf("read the public key of %s: %w", path, err)
-		}
-	}
-	pub := strings.TrimSpace(string(out))
-	if pub == "" {
-		return "", fmt.Errorf("ssh-keygen returned no public key for %s", path)
-	}
-	return pub, nil
-}
-
 // sameFile reports whether two paths point at the same file.
 func sameFile(a, b string) bool {
 	if fsutil.SamePath(a, b) {
@@ -130,17 +107,26 @@ func sameFile(a, b string) bool {
 
 // FindExistingKeys walks the home directory for private key files that
 // KeyList does not show yet: keys living outside ~/.ssh and keys inside
-// ~/.ssh that miss their .pub half. The walk is bounded (depth, size and
-// noisy directories), so it stays fast even in a large home directory.
+// ~/.ssh that miss their .pub half. A key that was already imported is
+// skipped by content — its original location differs from the copy in
+// ~/.ssh, but the key itself is the same. The walk is bounded (depth,
+// size and noisy directories), so it stays fast even in a large home
+// directory.
 func FindExistingKeys() ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("home directory: %w", err)
 	}
-	listed := map[string]bool{}
+	listed := map[string]bool{}   // paths already shown by nssh key list
+	imported := map[string]bool{} // byte content of those keys
 	if keys, err := KeyList(); err == nil {
 		for _, k := range keys {
 			listed[filepath.Clean(k.Path)] = true
+			// A candidate equal to an inventory key was already
+			// imported from somewhere else.
+			if data, rerr := os.ReadFile(k.Path); rerr == nil {
+				imported[string(data)] = true
+			}
 		}
 	}
 	var found []string
@@ -175,6 +161,9 @@ func FindExistingKeys() ([]string, error) {
 			return nil // already visible in nssh key list
 		}
 		if looksLikePrivateKey(path) {
+			if data, rerr := os.ReadFile(path); rerr == nil && imported[string(data)] {
+				return nil // the same key already sits in ~/.ssh
+			}
 			found = append(found, path)
 		}
 		return nil

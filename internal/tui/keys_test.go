@@ -262,8 +262,8 @@ func TestTripleCtrlAtOpensWholeNetworkScan(t *testing.T) {
 		t.Fatalf("two presses must not navigate, current=%v", a.current)
 	}
 	feedNav(t, a, pressAt())
-	if a.current != screenScan {
-		t.Fatalf("three presses must open the scan screen, current=%v", a.current)
+	if a.current != screenQuick {
+		t.Fatalf("three presses must open the quick connect scan panel, current=%v", a.current)
 	}
 	if sc, ok := a.payload.(scan.Scope); !ok || sc != scan.ScopeAll {
 		t.Fatalf("payload = %v, want scan.ScopeAll", a.payload)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func newKeyGenCmd() *cobra.Command {
 				fmt.Printf("comment:     %s\n", info.Comment)
 			}
 			if add {
-				if err := ssh.AgentAdd(info.Path); err != nil {
+				if err := ssh.AgentAdd(info.Path, ""); err != nil {
 					return fmt.Errorf("key created, but agent load failed: %w", err)
 				}
 				fmt.Println("loaded into ssh-agent")
@@ -154,8 +155,8 @@ func newKeyImportCmd() *cobra.Command {
 		Long: `Import an existing SSH private key so that nssh key list shows it.
 
 The key is copied into ~/.ssh when it lives elsewhere, and its .pub half
-is derived from the private key. Encrypted keys are refused with a hint
-instead of prompting.
+is derived from the private key. An encrypted key asks for its passphrase
+(hidden input, up to three attempts) instead of prompting through ssh-keygen.
 
 Examples:
   nssh key import ~/.ssh/id_ed25519_work     # already in ~/.ssh: just registers
@@ -166,7 +167,14 @@ Examples:
 			if err := ssh.Require("ssh-keygen"); err != nil {
 				return err
 			}
-			info, err := ssh.KeyImport(args[0], name, force)
+			info, err := ssh.KeyImport(args[0], name, force, "")
+			if errors.Is(err, ssh.ErrPassphraseRequired) {
+				err = promptPassphrase(args[0], func(passphrase string) error {
+					var ierr error
+					info, ierr = ssh.KeyImport(args[0], name, force, passphrase)
+					return ierr
+				})
+			}
 			if err != nil {
 				return err
 			}
@@ -218,7 +226,13 @@ func newKeyAddCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := ssh.ExpandPath(args[0])
-			if err := ssh.AgentAdd(path); err != nil {
+			err := ssh.AgentAdd(path, "")
+			if errors.Is(err, ssh.ErrPassphraseRequired) {
+				err = promptPassphrase(path, func(passphrase string) error {
+					return ssh.AgentAdd(path, passphrase)
+				})
+			}
+			if err != nil {
 				return err
 			}
 			fmt.Printf("loaded %s into ssh-agent\n", path)

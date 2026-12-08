@@ -35,7 +35,6 @@ var homeMenu = []menuItem{
 	{label: "Snippets", key: "s", target: screenSnippets},
 	{label: "History", key: "y", target: screenHistory},
 	{label: "Keys", key: "k", target: screenKeys},
-	{label: "Scan network", key: "n", target: screenScan},
 }
 
 func (s *homeScreen) title() string { return "Home" }
@@ -131,7 +130,7 @@ func (s *homeScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		case "enter":
 			item := homeMenu[s.cursor]
 			return nav(item.target, nil), true
-		case "h", "c", "x", "s", "y", "k", "n":
+		case "h", "c", "x", "s", "y", "k":
 			for i, item := range homeMenu {
 				if item.key == m.String() {
 					s.cursor = i
@@ -143,6 +142,20 @@ func (s *homeScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	}
 	return nil, false
 }
+
+// onMouse opens the menu row under the cursor (a menu is short enough
+// that a single click activates an item).
+func (s *homeScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	row := bodyRow(m) // header + blank line above the body
+	if row < homeMenuFirstLine || row >= homeMenuFirstLine+len(homeMenu) {
+		return nil, false
+	}
+	s.cursor = row - homeMenuFirstLine
+	return nav(homeMenu[s.cursor].target, nil), true
+}
+
+// homeMenuFirstLine is the body line of the first menu entry.
+const homeMenuFirstLine = 5 // title + blank + agent + blank + "menu:"
 
 func (s *homeScreen) view(a *App) string {
 	var b strings.Builder
@@ -184,7 +197,7 @@ func (s *homeScreen) helpLines() [][2]string {
 	return [][2]string{
 		{"↑/↓", "navigate"},
 		{"enter", "open selection"},
-		{"h c x s y k n", "jump directly"},
+		{"h c x s y k", "jump directly"},
 		{"?", "toggle help"},
 		{"esc/q", "quit"},
 	}

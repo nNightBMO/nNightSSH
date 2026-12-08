@@ -29,6 +29,10 @@ NSSH="$ROOT/bin/nssh"
 # An existing key outside ~/.ssh: the "import" scenario must find it.
 mkdir -p "$HOME/work"
 ssh-keygen -q -t ed25519 -f "$HOME/work/id_extra" -N '' -C extra@smoke
+# An encrypted key outside ~/.ssh: the TUI passphrase prompt scenario
+# imports it (wrong passphrase first, then the right one). The name sorts
+# after id_extra so the plain-key import case still hits its own key.
+ssh-keygen -q -t ed25519 -f "$HOME/work/id_zzenckey" -N secretpass -C encimport@smoke
 mkdir -p "$HOME/.ssh"
 if sshd_up; then
     ssh-keyscan -T 3 -p 2222 127.0.0.1 >> "$HOME/.ssh/known_hosts" 2>/dev/null
@@ -149,9 +153,12 @@ key:esc
 key:ctrl-c
 EOF
 
-# network scan screen opened from the home menu (n)
+# network scan inside quick connect: tab moves from the input line into
+# the embedded scan panel and starts a LAN sweep
 cat > "$OUTDIR/s_scan.keys" <<'EOF'
-key:n
+key:c
+--- 1
+key:tab
 --- 2.5
 key:esc
 --- 0.5
@@ -159,7 +166,8 @@ key:ctrl-c
 EOF
 
 # hidden whole-network scan: Ctrl+ё (byte 0x00) pressed three times —
-# must land on the scan screen with the "every interface" scope
+# must land on the Quick connect scan panel with the "every interface"
+# scope
 cat > "$OUTDIR/s_scanall.keys" <<'EOF'
 --- 1.5
 raw:\x00
@@ -185,6 +193,48 @@ key:esc
 --- 0.5
 key:esc
 --- 0.5
+key:ctrl-c
+EOF
+
+# import an encrypted key: the passphrase prompt opens, a wrong passphrase
+# is refused (the field clears), the right one imports the key
+cat > "$OUTDIR/s_keypass.keys" <<'EOF'
+key:k
+--- 1.5
+key:i
+--- 1.5
+key:enter
+--- 1
+type:wrongpass
+--- 1
+type:secretpass
+--- 1.5
+key:esc
+--- 0.5
+key:esc
+--- 0.5
+key:ctrl-c
+EOF
+
+# mouse: a click on a Home menu row opens that screen (SGR press event;
+# rows are 1-based in the protocol: "Keys" is menu row 6 → Y=13)
+cat > "$OUTDIR/s_mouse.keys" <<'EOF'
+--- 1.5
+raw:\x1b[<0;6;13M
+--- 1.5
+key:ctrl-c
+EOF
+
+# mouse: a double click on a Hosts list row opens its detail (two presses
+# on the same row inside the double-click window; item0 sits at Y=7)
+cat > "$OUTDIR/s_mousedetail.keys" <<'EOF'
+--- 1.5
+key:h
+--- 1.5
+raw:\x1b[<0;6;7M
+--- 0.1
+raw:\x1b[<0;6;7M
+--- 1.5
 key:ctrl-c
 EOF
 
@@ -325,9 +375,15 @@ run_case keys    "$OUTDIR/s_keys.keys"    --expect 'agent:' --expect 'id_ed25519
 run_case history "$OUTDIR/s_history.keys" --expect 'History' -- "$NSSH"
 run_case scan    "$OUTDIR/s_scan.keys"    --expect 'scope:' --expect 'probes' --expect 'menu:' -- "$NSSH"
 run_case scanall "$OUTDIR/s_scanall.keys" --interval 0.2 \
-    --expect 'every interface' --expect 'probes' -- "$NSSH"
+    --expect 'Quick connect' --expect 'every interface' --expect 'probes' -- "$NSSH"
 run_case keyimport "$OUTDIR/s_keyimport.keys" \
     --expect 'not in the inventory' --expect 'imported id_extra' -- "$NSSH"
+run_case keypass "$OUTDIR/s_keypass.keys" \
+    --expect 'Encrypted key' --expect 'wrong passphrase' --expect 'imported id_zzenckey' -- "$NSSH"
+run_case mouse "$OUTDIR/s_mouse.keys" \
+    --expect 'copy public key' --expect 'id_ed25519_smoke' -- "$NSSH"
+run_case mousedetail "$OUTDIR/s_mousedetail.keys" --interval 0.2 \
+    --expect 'Host · e2e' -- "$NSSH"
 # \x1b[?1049l is written by bubbletea only on a clean quit (not SIGKILL)
 run_case escquit "$OUTDIR/s_escquit.keys" --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"
 run_case qquit   "$OUTDIR/s_qquit.keys"   --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"

@@ -134,6 +134,25 @@ func (s *historyScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	return cmd, true
 }
 
+// onMouse selects the entry under the cursor; a double click reconnects
+// to it (the same action as enter).
+func (s *historyScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	hit, double := listClick(&s.list, a, m)
+	if !hit {
+		return nil, false
+	}
+	if double {
+		if it, ok := s.list.SelectedItem().(histItem); ok {
+			target := it.e.Host
+			if target == "" {
+				target = it.e.Target
+			}
+			return connectCmd(target), true
+		}
+	}
+	return nil, true
+}
+
 func (s *historyScreen) deleteEntry(id string) tea.Cmd {
 	return func() tea.Msg {
 		st, err := history.Load()

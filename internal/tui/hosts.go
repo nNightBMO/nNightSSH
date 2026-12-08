@@ -222,6 +222,21 @@ func (s *hostsScreen) setSize(w, h int) {
 	s.list.SetSize(w-2, h-6)
 }
 
+// onMouse selects the host under the cursor; a double click opens its
+// details (the same action as enter).
+func (s *hostsScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	hit, double := listClick(&s.list, a, m)
+	if !hit {
+		return nil, false
+	}
+	if double {
+		if it, ok := s.selected(); ok {
+			return nav(screenDetail, it.h.Name), true
+		}
+	}
+	return nil, true
+}
+
 func (s *hostsScreen) view(a *App) string {
 	if !s.loaded && len(s.list.Items()) == 0 {
 		return styleDim.Render("loading hosts…")

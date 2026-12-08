@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,7 @@ func TestKeyImportCopiesIntoSshDir(t *testing.T) {
 	src := filepath.Join(home, "keys", "deploy_key")
 	genKey(t, src, "")
 
-	info, err := KeyImport(src, "", false)
+	info, err := KeyImport(src, "", false, "")
 	if err != nil {
 		t.Fatalf("KeyImport: %v", err)
 	}
@@ -79,7 +80,7 @@ func TestKeyImportNameAndForce(t *testing.T) {
 	src := filepath.Join(home, "id_old")
 	genKey(t, src, "")
 
-	if _, err := KeyImport(src, "custom_name", false); err != nil {
+	if _, err := KeyImport(src, "custom_name", false, ""); err != nil {
 		t.Fatalf("named import: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".ssh", "custom_name")); err != nil {
@@ -87,32 +88,32 @@ func TestKeyImportNameAndForce(t *testing.T) {
 	}
 
 	// Same destination again: refused without --force, fine with it.
-	if _, err := KeyImport(src, "custom_name", false); err == nil {
+	if _, err := KeyImport(src, "custom_name", false, ""); err == nil {
 		t.Fatal("a duplicate import must be refused")
 	} else if !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("error must be actionable, got %q", err)
 	}
-	if _, err := KeyImport(src, "custom_name", true); err != nil {
+	if _, err := KeyImport(src, "custom_name", true, ""); err != nil {
 		t.Fatalf("forced import: %v", err)
 	}
 
 	// A path that escapes ~/.ssh is rejected.
-	if _, err := KeyImport(src, "../evil", false); err == nil {
+	if _, err := KeyImport(src, "../evil", false, ""); err == nil {
 		t.Fatal("--name must not allow leaving ~/.ssh")
 	}
 }
 
 func TestKeyImportRejectsBadInput(t *testing.T) {
 	withHome(t)
-	if _, err := KeyImport("", "", false); err == nil {
+	if _, err := KeyImport("", "", false, ""); err == nil {
 		t.Fatal("an empty path must be rejected")
 	}
-	if _, err := KeyImport("/nonexistent/key", "", false); err == nil {
+	if _, err := KeyImport("/nonexistent/key", "", false, ""); err == nil {
 		t.Fatal("a missing file must be rejected")
 	} else if !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("error must say what is wrong, got %q", err)
 	}
-	if _, err := KeyImport(".", "", false); err == nil {
+	if _, err := KeyImport(".", "", false, ""); err == nil {
 		t.Fatal("a directory must be rejected")
 	}
 
@@ -121,7 +122,7 @@ func TestKeyImportRejectsBadInput(t *testing.T) {
 	if err := os.WriteFile(junk, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := KeyImport(junk, "", false); err == nil {
+	if _, err := KeyImport(junk, "", false, ""); err == nil {
 		t.Fatal("a non-key file must be rejected")
 	}
 }
@@ -131,16 +132,69 @@ func TestKeyImportEncryptedKeyActionable(t *testing.T) {
 	src := filepath.Join(home, "id_enc")
 	genKey(t, src, "secretpass")
 
-	_, err := KeyImport(src, "", false)
-	if err == nil {
-		t.Fatal("an encrypted key must be refused without a prompt")
+	// Without a passphrase the import stops with the sentinel the CLI and
+	// the TUI recognise, and nothing is written to ~/.ssh.
+	_, err := KeyImport(src, "", false, "")
+	if !errors.Is(err, ErrPassphraseRequired) {
+		t.Fatalf("want ErrPassphraseRequired, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "encrypted") || !strings.Contains(err.Error(), "ssh-keygen -p") {
-		t.Fatalf("error must explain how to unlock the key, got %q", err)
+	if !strings.Contains(err.Error(), "encrypted") {
+		t.Fatalf("error must say the key is encrypted, got %q", err)
 	}
-	// Nothing may be written to ~/.ssh before the key is usable.
 	if _, serr := os.Stat(filepath.Join(home, ".ssh", "id_enc")); serr == nil {
 		t.Fatal("a refused import must not leave files behind")
+	}
+
+	// A wrong passphrase is reported separately so the caller can ask again.
+	_, err = KeyImport(src, "", false, "wrongpass")
+	if !errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("want ErrWrongPassphrase, got %v", err)
+	}
+
+	// The right passphrase imports the key and derives its .pub half.
+	info, err := KeyImport(src, "", false, "secretpass")
+	if err != nil {
+		t.Fatalf("import with passphrase: %v", err)
+	}
+	if info.Fingerprint == "" {
+		t.Fatal("the imported key must carry a fingerprint")
+	}
+	data, rerr := os.ReadFile(info.PubPath)
+	if rerr != nil {
+		t.Fatalf("public half missing: %v", rerr)
+	}
+	if !strings.HasPrefix(string(data), "ssh-ed25519 ") {
+		t.Fatalf("derived .pub looks wrong: %q", data)
+	}
+}
+
+func TestCheckPassphrase(t *testing.T) {
+	home := withHome(t)
+	enc := filepath.Join(home, "id_enc")
+	genKey(t, enc, "secretpass")
+	plain := filepath.Join(home, "id_plain")
+	genKey(t, plain, "")
+
+	if err := CheckPassphrase(enc, ""); !errors.Is(err, ErrPassphraseRequired) {
+		t.Fatalf("encrypted without passphrase: %v", err)
+	}
+	if err := CheckPassphrase(enc, "nope"); !errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("encrypted with wrong passphrase: %v", err)
+	}
+	if err := CheckPassphrase(enc, "secretpass"); err != nil {
+		t.Fatalf("encrypted with the right passphrase: %v", err)
+	}
+	if err := CheckPassphrase(plain, ""); err != nil {
+		t.Fatalf("plain key: %v", err)
+	}
+	if !KeyNeedsPassphrase(enc) {
+		t.Fatal("the encrypted key must be reported as passphrase protected")
+	}
+	if KeyNeedsPassphrase(plain) {
+		t.Fatal("the plain key must not be reported as encrypted")
+	}
+	if KeyNeedsPassphrase(filepath.Join(home, "missing")) {
+		t.Fatal("a missing key must not be reported as encrypted")
 	}
 }
 
@@ -181,5 +235,38 @@ func TestFindExistingKeys(t *testing.T) {
 		if found[i-1] > found[i] {
 			t.Fatalf("not sorted: %v", found)
 		}
+	}
+}
+
+// A key imported from outside ~/.ssh must not be offered again: the
+// original copy has a different path but the same content.
+func TestFindExistingKeysSkipsImportedCopy(t *testing.T) {
+	home := withHome(t)
+	src := filepath.Join(home, "work", "id_copy")
+	genKey(t, src, "")
+	if _, err := KeyImport(src, "", false, ""); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	found, err := FindExistingKeys()
+	if err != nil {
+		t.Fatalf("FindExistingKeys: %v", err)
+	}
+	for _, p := range found {
+		if p == src {
+			t.Fatalf("the imported original %s must not be offered again: %v", src, found)
+		}
+	}
+
+	// A different key next to it is still a candidate.
+	other := filepath.Join(home, "work", "id_other")
+	genKey(t, other, "")
+	found, err = FindExistingKeys()
+	if err != nil {
+		t.Fatalf("FindExistingKeys: %v", err)
+	}
+	joined := strings.Join(found, "\n")
+	if !strings.Contains(joined, "id_other") {
+		t.Fatalf("a fresh key must still be offered: %v", found)
 	}
 }

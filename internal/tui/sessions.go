@@ -431,6 +431,65 @@ func (s *sessionsScreen) updatePick(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 	return cmd, true
 }
 
+// onMouse routes a click: in the picker it focuses the filter line or
+// selects a host (double click opens it), in the passphrase prompt it
+// places the caret, and while browsing it focuses the pane under the
+// cursor — clicking a terminal is how tmux-style focus follows the mouse.
+func (s *sessionsScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	row := bodyRow(m)
+	switch s.mode {
+	case sessPass:
+		if row == 2 { // title + blank above the "key: " line
+			s.pass.Focus()
+			s.pass.SetCursor(clickOffset(m.X, len("key: "), s.pass.Value()))
+			return textinput.Blink, true
+		}
+		return nil, false
+
+	case sessPick:
+		if row == 2 { // the filter line
+			s.pick.Focus()
+			s.pick.SetCursor(clickOffset(m.X, 2, s.pick.Value()))
+			return textinput.Blink, true
+		}
+		if row < 4 {
+			return nil, false
+		}
+		idx := row - 4 // title, blank, filter, blank above the list
+		maxItems := a.bodyHeight() - 6
+		if maxItems < 1 {
+			maxItems = 1
+		}
+		list := s.filtered()
+		if idx < 0 || idx >= len(list) || idx >= maxItems {
+			return nil, false
+		}
+		s.sel = idx
+		if a.clickRow(row) { // double click opens the pane (enter)
+			return s.submitPick(a), true
+		}
+		return nil, true
+	}
+
+	if s.root == nil {
+		return nil, false
+	}
+	return nil, s.focusAt(m.X, row)
+}
+
+// focusAt focuses the leaf tile containing the body coordinate (x, y)
+// and reports whether one was hit.
+func (s *sessionsScreen) focusAt(x, y int) bool {
+	for _, t := range s.leafTiles() {
+		r := t.rect
+		if x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h {
+			s.focus = t
+			return true
+		}
+	}
+	return false
+}
+
 // updatePass handles the passphrase prompt for an encrypted identity.
 func (s *sessionsScreen) updatePass(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 	switch m.String() {

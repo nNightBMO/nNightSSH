@@ -115,6 +115,28 @@ func (s *formScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
+// onMouse focuses the field under the cursor and puts the caret at the
+// clicked column (the field rows start below the title and the blank line,
+// each line is "❯ " + label + two spaces + the input).
+func (s *formScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
+	if len(s.fields) == 0 {
+		return nil, false
+	}
+	idx := bodyRow(m) - 2
+	if idx < 0 || idx >= len(s.fields) {
+		return nil, false
+	}
+	labelW := 0
+	for _, f := range s.fields {
+		if len(f.label) > labelW {
+			labelW = len(f.label)
+		}
+	}
+	cmd := s.focus(a, idx)
+	s.fields[idx].input.SetCursor(clickOffset(m.X, 2+labelW+2, s.fields[idx].input.Value()))
+	return cmd, true
+}
+
 func (s *formScreen) focus(a *App, idx int) tea.Cmd {
 	if idx < 0 {
 		idx = 0

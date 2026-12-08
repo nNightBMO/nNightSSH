@@ -3,11 +3,15 @@ package ssh
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/ssh/agent"
 
 	"nssh/internal/fsutil"
 )
@@ -238,14 +242,108 @@ func AgentStatus() ([]AgentKey, error) {
 }
 
 // AgentAdd loads a private key into the agent (ssh-add).
-func AgentAdd(path string) error {
+//
+// An encrypted key needs its passphrase: ssh-add has no -P flag and would
+// block on a prompt drawn on a terminal the TUI (or a batch run) does not
+// own, so without a passphrase this returns ErrPassphraseRequired and the
+// caller asks the user. With one the key is decrypted here and handed to
+// the agent over its own protocol, so the secret never reaches a child
+// process environment.
+func AgentAdd(path, passphrase string) error {
 	if err := Require("ssh-add"); err != nil {
 		return err
 	}
-	if err := runErr("ssh-add", path); err != nil {
-		return fmt.Errorf("%w — is ssh-agent running? start it with: eval $(ssh-agent)", err)
+	if passphrase == "" {
+		if KeyNeedsPassphrase(path) {
+			return fmt.Errorf("%s is encrypted — %w", path, ErrPassphraseRequired)
+		}
+		if err := runErr("ssh-add", path); err != nil {
+			return fmt.Errorf("%w — is ssh-agent running? start it with: eval $(ssh-agent)", err)
+		}
+		return nil
+	}
+	err := agentAddDirect(path, passphrase)
+	var te *agentTransportError
+	if errors.As(err, &te) {
+		// No agent socket to talk to (the Windows agent lives behind a
+		// named pipe): let ssh-add ask through this binary as SSH_ASKPASS.
+		return agentAddAskpass(path, passphrase)
+	}
+	return err
+}
+
+// agentTransportError marks a failure to reach the agent at all; the
+// caller may still fall back to the ssh-add binary.
+type agentTransportError struct{ err error }
+
+func (e *agentTransportError) Error() string { return e.err.Error() }
+func (e *agentTransportError) Unwrap() error { return e.err }
+
+// agentAddDirect decrypts the key locally and pushes it through the agent
+// protocol over SSH_AUTH_SOCK. Key problems are returned as they are
+// (ErrPassphraseRequired / ErrWrongPassphrase), unreachable agents are
+// wrapped in agentTransportError.
+func agentAddDirect(path, passphrase string) error {
+	key, err := loadPrivateKey(path, passphrase)
+	if err != nil {
+		return err // a key problem: no point in trying ssh-add either
+	}
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" {
+		return &agentTransportError{err: errors.New("SSH_AUTH_SOCK is not set")}
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		return &agentTransportError{err: err}
+	}
+	defer conn.Close()
+	added := agent.AddedKey{PrivateKey: key, Comment: pubComment(path)}
+	if err := agent.NewClient(conn).Add(added); err != nil {
+		return fmt.Errorf("add %s to ssh-agent: %w", path, err)
 	}
 	return nil
+}
+
+// agentAddAskpass runs ssh-add with SSH_ASKPASS pointing back at this very
+// binary: ssh-add then reads the passphrase from nssh (askpassEnv) instead
+// of a terminal. Used where the agent socket cannot be dialled directly.
+func agentAddAskpass(path, passphrase string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("ssh-agent is unreachable (%w) and no askpass helper is available", err)
+	}
+	cmd := exec.Command("ssh-add", path)
+	cmd.Env = append(os.Environ(),
+		"SSH_ASKPASS="+self,
+		"SSH_ASKPASS_REQUIRE=force",
+		AskpassEnv+"="+passphrase,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("%s — is ssh-agent running? start it with: eval $(ssh-agent)", msg)
+	}
+	return nil
+}
+
+// AskpassEnv carries the passphrase for the hidden askpass helper mode of
+// the nssh binary (see internal/cli). Kept here so both halves agree.
+const AskpassEnv = "NSSH_ASKPASS_PASS"
+
+// pubComment reads the comment of a key's .pub half ("" when absent).
+func pubComment(path string) string {
+	data, err := os.ReadFile(path + ".pub")
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(strings.TrimSpace(string(data)))
+	if len(fields) >= 3 {
+		return strings.Join(fields[2:], " ")
+	}
+	return ""
 }
 
 // AgentRemove removes a key from the agent (ssh-add -d).

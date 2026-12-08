@@ -11,7 +11,7 @@ import (
 	"nssh/internal/scan"
 )
 
-// scanPhase is the lifecycle of one sweep on the scan screen.
+// scanPhase is the lifecycle of one sweep.
 type scanPhase int
 
 const (
@@ -39,8 +39,10 @@ type scanClosedMsg struct {
 	ch chan scan.Event
 }
 
-// scanScreen shows a live sweep of the local network for SSH services.
-type scanScreen struct {
+// scanPanel is the network sweep embedded in the Quick connect screen: it
+// plans a sweep (ScopeLAN or ScopeAll), reports progress, lists the SSH
+// services it finds and hands a selected host back to the input line.
+type scanPanel struct {
 	scope   scan.Scope
 	phase   scanPhase
 	plan    scan.Plan
@@ -55,41 +57,20 @@ type scanScreen struct {
 	ch     chan scan.Event
 }
 
-func newScanScreen() *scanScreen {
-	return &scanScreen{phase: scanPhaseIdle}
+// scanGeom describes where the results block sits inside the rendered
+// panel, so clicks can be mapped back to a result.
+type scanGeom struct {
+	resStart int // first line of the results block (relative to the panel)
+	winStart int // index of the first visible result
 }
 
-func (s *scanScreen) title() string {
-	switch s.phase {
-	case scanPhasePlanning:
-		return "Scan · planning"
-	case scanPhaseRunning:
-		return "Scan · scanning"
-	case scanPhaseDone:
-		return "Scan · done"
-	}
-	return "Network scan"
-}
-
-// onShow starts a sweep when the caller asked for one (the payload is a
-// scan.Scope) or when nothing has run yet; otherwise the previous
-// results stay on screen.
-func (s *scanScreen) onShow(a *App) tea.Cmd {
-	if sc, ok := a.payload.(scan.Scope); ok && sc != "" {
-		if s.scope != sc || s.phase != scanPhaseRunning {
-			return s.start(sc)
-		}
-		return nil
-	}
-	if s.phase == scanPhaseIdle {
-		return s.start(scan.ScopeLAN)
-	}
-	return nil
+func newScanPanel() *scanPanel {
+	return &scanPanel{phase: scanPhaseIdle}
 }
 
 // start cancels a running sweep and begins a new one with the plan
 // resolved in a command (network enumeration must not block the UI).
-func (s *scanScreen) start(scope scan.Scope) tea.Cmd {
+func (s *scanPanel) start(scope scan.Scope) tea.Cmd {
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
@@ -109,7 +90,7 @@ func (s *scanScreen) start(scope scan.Scope) tea.Cmd {
 }
 
 // readCmd waits for the next event of the given sweep.
-func (s *scanScreen) readCmd(ch chan scan.Event) tea.Cmd {
+func (s *scanPanel) readCmd(ch chan scan.Event) tea.Cmd {
 	return func() tea.Msg {
 		ev, ok := <-ch
 		if !ok {
@@ -119,7 +100,9 @@ func (s *scanScreen) readCmd(ch chan scan.Event) tea.Cmd {
 	}
 }
 
-func (s *scanScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
+// update drives the sweep lifecycle: the App forwards these messages to
+// the Quick connect screen so the chain keeps running in the background.
+func (s *scanPanel) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case scanPlanMsg:
 		if m.err != nil {
@@ -172,48 +155,11 @@ func (s *scanScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		s.phase = scanPhaseDone
 		return nil, true
-
-	case tea.KeyMsg:
-		switch m.String() {
-		case "esc":
-			// Leaving the screen stops the sweep; the global layer
-			// performs the actual navigation.
-			if s.phase == scanPhaseRunning && s.cancel != nil {
-				s.cancel()
-			}
-			return nil, false
-		case "up", "k":
-			if s.cursor > 0 {
-				s.cursor--
-			}
-			return nil, true
-		case "down", "j":
-			if s.cursor < len(s.results)-1 {
-				s.cursor++
-			}
-			return nil, true
-		case "enter":
-			if r, ok := s.selected(); ok {
-				return nav(screenQuick, r.Target()), true
-			}
-			return nil, true
-		case "a":
-			return s.addSelected(a), true
-		case "r":
-			return s.start(s.scope), true
-		case "t":
-			other := scan.ScopeAll
-			if s.scope == scan.ScopeAll {
-				other = scan.ScopeLAN
-			}
-			return s.start(other), true
-		}
-		return nil, false
 	}
 	return nil, false
 }
 
-func (s *scanScreen) selected() (scan.Result, bool) {
+func (s *scanPanel) selected() (scan.Result, bool) {
 	if s.cursor >= 0 && s.cursor < len(s.results) {
 		return s.results[s.cursor], true
 	}
@@ -221,7 +167,7 @@ func (s *scanScreen) selected() (scan.Result, bool) {
 }
 
 // addSelected stores the highlighted SSH service in the inventory.
-func (s *scanScreen) addSelected(a *App) tea.Cmd {
+func (s *scanPanel) addSelected(a *App) tea.Cmd {
 	r, ok := s.selected()
 	if !ok {
 		return nil
@@ -251,31 +197,32 @@ func (s *scanScreen) addSelected(a *App) tea.Cmd {
 	return a.setStatus("added "+name+" ("+r.Target()+") to the inventory", false)
 }
 
-func (s *scanScreen) view(a *App) string {
-	var b strings.Builder
+// render paints the panel into height lines and reports where the results
+// block starts (and which result is the first visible one).
+func (s *scanPanel) render(height int) (string, scanGeom) {
+	var g scanGeom
 
 	scope := "local network"
 	if s.scope == scan.ScopeAll {
 		scope = "every interface"
 	}
-	head := styleDim.Render("scope: ") + styleKey.Render(scope)
+	head := []string{styleDim.Render("scope: ") + styleKey.Render(scope)}
 	if len(s.plan.Nets) > 0 {
-		head += styleDim.Render("  ·  " + strings.Join(s.plan.Nets, ", "))
+		head[0] += styleDim.Render("  ·  " + strings.Join(s.plan.Nets, ", "))
 	}
-	b.WriteString(head + "\n")
 	for _, n := range s.plan.Notes {
-		b.WriteString(styleDim.Render("note: "+n) + "\n")
+		head = append(head, styleDim.Render("note: "+n))
 	}
 
 	switch s.phase {
 	case scanPhaseIdle:
 		if s.err != "" {
-			b.WriteString(styleErr.Render("✗ "+s.err) + "\n")
+			head = append(head, styleErr.Render("✗ "+s.err))
 		}
-		b.WriteString(styleDim.Render("press r to scan"))
+		head = append(head, styleDim.Render("press r to scan"))
 
 	case scanPhasePlanning:
-		b.WriteString(styleDim.Render("resolving local networks…"))
+		head = append(head, styleDim.Render("resolving local networks…"))
 
 	case scanPhaseRunning:
 		line := styleOK.Render("● scanning") + styleDim.Render(
@@ -283,43 +230,55 @@ func (s *scanScreen) view(a *App) string {
 		if s.total > 0 {
 			line += styleDim.Render("  (" + itoa(100*s.done/s.total) + "%)")
 		}
-		b.WriteString(line)
+		head = append(head, line)
 
 	case scanPhaseDone:
-		line := styleOK.Render("✓ done") + styleDim.Render(
+		head = append(head, styleOK.Render("✓ done")+styleDim.Render(
 			"  "+itoa(s.stats.Probes)+" probes in "+s.stats.Elapsed.Round(time.Millisecond).String()+
-				", "+plural(s.stats.Found, "SSH service"))
-		b.WriteString(line)
+				", "+plural(s.stats.Found, "SSH service")))
 	}
+	head = append(head, "")
 
-	b.WriteString("\n")
+	g.resStart = len(head)
+	avail := height - g.resStart
+
 	if len(s.results) == 0 {
 		if s.phase == scanPhaseDone {
-			b.WriteString("\n" + styleDim.Render("no SSH services found — press t to scan every interface, r to retry"))
+			head = append(head, styleDim.Render(
+				"no SSH services found — press t to scan every interface, r to retry"))
 		}
-		return b.String()
+		return clipLines(head, height), g
 	}
-	b.WriteString("\n")
-	for i, r := range s.results {
+	if avail < 1 {
+		return clipLines(head, height), g
+	}
+	// Window the results so the cursor stays visible in a small panel.
+	start := 0
+	if s.cursor >= avail {
+		start = s.cursor - avail + 1
+	}
+	g.winStart = start
+	for i := start; i < len(s.results) && i < start+avail; i++ {
+		r := s.results[i]
 		cursor := "  "
 		if i == s.cursor {
 			cursor = styleSelected.Render("❯ ")
 		}
-		b.WriteString(cursor +
-			styleKey.Render(padRight(r.Target(), 22)) +
-			styleValue.Render(padRight(r.Server(), 30)) +
-			styleDim.Render(r.Latency.Round(time.Millisecond).String()) + "\n")
+		head = append(head, cursor+
+			styleKey.Render(padRight(r.Target(), 22))+
+			styleValue.Render(padRight(r.Server(), 30))+
+			styleDim.Render(r.Latency.Round(time.Millisecond).String()))
 	}
-	return b.String()
+	return clipLines(head, height), g
 }
 
-func (s *scanScreen) helpLines() [][2]string {
-	return [][2]string{
-		{"↑/↓", "select host"},
-		{"enter", "quick-connect to it"},
-		{"a", "add to inventory"},
-		{"r", "rescan"},
-		{"t", "toggle scope (lan / all)"},
-		{"esc", "back"},
+// clipLines joins at most height lines (never slices without a check).
+func clipLines(lines []string, height int) string {
+	if height < 1 {
+		return ""
 	}
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	return strings.Join(lines, "\n")
 }

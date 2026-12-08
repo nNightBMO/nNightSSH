@@ -19,6 +19,10 @@ import (
 // the hidden whole-network scan shortcut (Ctrl+ё ×3).
 const triplePressWindow = 600 * time.Millisecond
 
+// doubleClickWindow is the maximum gap between the two clicks that count
+// as a double click (activate the selected row).
+const doubleClickWindow = 500 * time.Millisecond
+
 // screenID identifies a screen in the router.
 type screenID int
 
@@ -33,7 +37,6 @@ const (
 	screenSnippets
 	screenHistory
 	screenSessions
-	screenScan
 )
 
 // screen is one TUI screen. update returns whether the message was
@@ -78,15 +81,23 @@ type App struct {
 	ctrlCount int
 	ctrlAt    time.Time
 
+	// Double-click bookkeeping for the mouse bindings.
+	clickAt     time.Time
+	clickRowIdx int
+	clickScreen screenID
+	clickArmed  bool
+
 	// agentStatus is filled asynchronously for the Home screen.
 	agentStatus string
 	agentOK     bool
 }
 
-// Run starts the TUI (main entry from the CLI root command).
+// Run starts the TUI (main entry from the CLI root command). The mouse is
+// enabled with cell motion: clicks and the wheel are reported, plain cursor
+// movement is not (it would repaint on every pixel).
 func Run(version string) error {
 	a := newApp(version)
-	p := tea.NewProgram(a, tea.WithAltScreen())
+	p := tea.NewProgram(a, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := p.Run()
 	// Tear down any live SSH sessions (their goroutines and sockets).
 	a.screens[screenSessions].(*sessionsScreen).shutdown()
@@ -111,7 +122,6 @@ func newApp(version string) *App {
 	a.screens[screenSnippets] = newSnippetsScreen()
 	a.screens[screenHistory] = newHistoryScreen()
 	a.screens[screenSessions] = newSessionsScreen()
-	a.screens[screenScan] = newScanScreen()
 	return a
 }
 
@@ -129,6 +139,12 @@ func navBack() tea.Cmd {
 // (live SSH session panes): keys are forwarded to the remote instead of
 // the global bindings, exactly like in tmux.
 type rawTerminal interface{ rawTerminal() bool }
+
+// mouseTarget is implemented by screens that map clicks onto their own
+// widgets (menu rows, list items, form fields, scan results).
+type mouseTarget interface {
+	onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool)
+}
 
 // rawKeys reports whether the current screen is driving a remote shell.
 func (a *App) rawKeys() bool {
@@ -165,6 +181,23 @@ func (a *App) armQuit(key string) bool {
 
 func (a *App) setStatus(text string, isErr bool) tea.Cmd {
 	return func() tea.Msg { return statusMsg{text: text, err: isErr} }
+}
+
+// clickRow records a click on row of the current screen and reports
+// whether it is the second click within doubleClickWindow — screens use
+// the first click to select and the second (double) one to activate.
+func (a *App) clickRow(row int) bool {
+	now := time.Now()
+	if a.clickArmed && a.clickScreen == a.current && a.clickRowIdx == row &&
+		now.Sub(a.clickAt) <= doubleClickWindow {
+		a.clickArmed = false
+		return true
+	}
+	a.clickArmed = true
+	a.clickScreen = a.current
+	a.clickRowIdx = row
+	a.clickAt = now
+	return false
 }
 
 // globalHelp reports whether the standard global key block belongs in the
@@ -258,8 +291,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case scanEventMsg, scanClosedMsg, scanPlanMsg:
 		// The scan event chain also keeps running while another screen is
-		// open (the sweep is independent of what is on display).
-		cmd, _ := a.screens[screenScan].update(a, m)
+		// open (the sweep is independent of what is on display); the panel
+		// lives on the Quick connect screen now.
+		cmd, _ := a.screens[screenQuick].update(a, m)
 		return a, cmd
 
 	case tea.KeyMsg:
@@ -277,8 +311,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// in the README and not in the in-app help table. Pressing
 		// Ctrl+ё three times in a row (Ctrl+` on an English layout; the
 		// key sends byte 0x00, which bubbletea reports as "ctrl+@")
-		// opens the whole-network scan: every subnet of every interface,
-		// not just the local network. Three presses within ~600 ms.
+		// opens the whole-network scan in the Quick connect panel: every
+		// subnet of every interface, not just the local network. Three
+		// presses within ~600 ms.
 		if m.String() == "ctrl+@" && !a.rawKeys() {
 			now := time.Now()
 			if now.Sub(a.ctrlAt) > triplePressWindow {
@@ -289,7 +324,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.ctrlCount >= 3 {
 				a.ctrlCount = 0
 				return a, tea.Batch(
-					nav(screenScan, scan.ScopeAll),
+					nav(screenQuick, scan.ScopeAll),
 					a.setStatus("scanning every interface…", false),
 				)
 			}
@@ -320,6 +355,37 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, nil
 			}
 			return a, navBack()
+		}
+		return a, nil
+
+	case tea.MouseMsg:
+		// The wheel scrolls: inside a live session pane it moves the
+		// pane's scrollback, everywhere else it becomes an up/down key
+		// (list selection, log scrolling, form fields, …).
+		if m.Button == tea.MouseButtonWheelUp || m.Button == tea.MouseButtonWheelDown {
+			if a.rawKeys() {
+				ss := a.screens[screenSessions].(*sessionsScreen)
+				if m.Button == tea.MouseButtonWheelUp {
+					ss.scroll(3)
+				} else {
+					ss.scroll(-3)
+				}
+				return a, nil
+			}
+			key := tea.KeyDown
+			if m.Button == tea.MouseButtonWheelUp {
+				key = tea.KeyUp
+			}
+			return a.Update(tea.KeyMsg{Type: key})
+		}
+		// Only an explicit left-button press means "activate"; motion and
+		// release events are ignored (X10 terminals only send the press).
+		if m.Action != tea.MouseActionPress || m.Button != tea.MouseButtonLeft {
+			return a, nil
+		}
+		if t, ok := a.screens[a.current].(mouseTarget); ok {
+			cmd, _ := t.onMouse(a, m)
+			return a, cmd
 		}
 		return a, nil
 

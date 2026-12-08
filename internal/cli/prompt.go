@@ -2,12 +2,15 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
 	"golang.org/x/term"
+
+	"nssh/internal/ssh"
 )
 
 // isTerminal reports whether stdin is an interactive terminal.
@@ -58,6 +61,45 @@ func confirm(r *bufio.Reader, label string) (bool, error) {
 	}
 	s = strings.ToLower(strings.TrimSpace(s))
 	return s == "y" || s == "yes", nil
+}
+
+// maxPassphraseAttempts bounds the hidden passphrase prompt.
+const maxPassphraseAttempts = 3
+
+// promptPassphrase asks for the passphrase of an encrypted key with the
+// input hidden, and asks again when it does not unlock the key. attempt
+// performs the pending operation; it must report ErrPassphraseRequired or
+// ErrWrongPassphrase while the passphrase does not fit.
+//
+// Without a terminal (scripts, CI) there is nothing to ask: the error then
+// explains how to unlock the key non-interactively.
+func promptPassphrase(key string, attempt func(passphrase string) error) error {
+	if !isTerminal() {
+		return fmt.Errorf(
+			"%s is encrypted and no terminal is available to ask for its passphrase — "+
+				"unlock it first: ssh-keygen -p -P <passphrase> -N '' -f %s", key, key)
+	}
+	fd := int(os.Stdin.Fd())
+	for i := 0; i < maxPassphraseAttempts; i++ {
+		label := "Passphrase for " + key + ": "
+		if i > 0 {
+			label = "Wrong passphrase for " + key + " — try again: "
+		}
+		fmt.Print(label)
+		b, err := term.ReadPassword(fd)
+		fmt.Println()
+		if err != nil {
+			return fmt.Errorf("read the passphrase: %w", err)
+		}
+		err = attempt(string(b))
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, ssh.ErrPassphraseRequired) && !errors.Is(err, ssh.ErrWrongPassphrase) {
+			return err
+		}
+	}
+	return fmt.Errorf("%s: too many wrong passphrase attempts — nothing was changed", key)
 }
 
 // splitCSV splits a comma-separated list, trimming blanks.

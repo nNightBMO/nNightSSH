@@ -124,6 +124,27 @@ else
     bad key-import-dup "$(cat "$OUTDIR/import2.log")"
 fi
 
+# --- key import/add: an encrypted key without a terminal must not hang ------
+# stdin is /dev/null here, so the hidden prompt cannot ask: the error has
+# to explain how to unlock the key non-interactively instead.
+ssh-keygen -q -t ed25519 -f "$OUTDIR/keys/enckey" -N secretpass -C enc@e2e
+if "$NSSH" key import "$OUTDIR/keys/enckey" </dev/null >"$OUTDIR/import-enc.log" 2>&1; then
+    bad key-import-enc "encrypted import without a terminal unexpectedly succeeded"
+elif grep -q 'encrypted' "$OUTDIR/import-enc.log" && grep -q 'ssh-keygen -p' "$OUTDIR/import-enc.log"; then
+    ok key-import-enc
+else
+    bad key-import-enc "$(cat "$OUTDIR/import-enc.log")"
+fi
+if command -v ssh-add >/dev/null 2>&1; then
+    if "$NSSH" key add "$OUTDIR/keys/enckey" </dev/null >"$OUTDIR/keyadd-enc.log" 2>&1; then
+        bad key-add-enc "encrypted agent load without a terminal unexpectedly succeeded"
+    elif grep -q 'encrypted' "$OUTDIR/keyadd-enc.log" && grep -q 'ssh-keygen -p' "$OUTDIR/keyadd-enc.log"; then
+        ok key-add-enc
+    else
+        bad key-add-enc "$(cat "$OUTDIR/keyadd-enc.log")"
+    fi
+fi
+
 # --- network scan: the fixture sshd answers on 127.0.0.1:2222 ---------------
 
 if "$NSSH" scan --target 127.0.0.1 --ports 2222 --timeout 500ms >"$OUTDIR/netscan.log" 2>&1 &&
