@@ -50,7 +50,7 @@ func (s *detailScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		switch m.String() {
 		case "enter":
-			return connectCmd(s.h.Name), true
+			return a.connectInApp(s.h.Name), true
 		case "e":
 			return nav(screenForm, formTarget{name: s.h.Name}), true
 		case "d":

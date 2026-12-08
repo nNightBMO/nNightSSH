@@ -52,6 +52,36 @@ var windowTabs = []windowTab{
 	{screenHistory, "7", "History"},
 }
 
+// windowKey maps a modifier+number combination onto its window. This is
+// what makes a window reachable while an input field has focus — the
+// plain digit is typed into the field there.
+//
+// Terminals disagree about ctrl+number: a legacy one sends a control
+// byte (ctrl+2 → NUL, ctrl+4…7 → FS/GS/RS/US), ctrl+1 sends nothing at
+// all and ctrl+3 is plain esc, while bubbletea never sees a distinct
+// "ctrl+1" sequence. alt+number (ESC + digit) is the combination every
+// terminal can actually send, so all seven windows have it; the control
+// bytes are accepted where they exist.
+func windowKey(k string) (screenID, bool) {
+	switch k {
+	case "ctrl+1", "alt+1":
+		return screenHome, true
+	case "ctrl+2", "ctrl+@", "alt+2":
+		return screenHosts, true
+	case "ctrl+3", "alt+3":
+		return screenQuick, true
+	case "ctrl+4", "ctrl+\\", "alt+4":
+		return screenSessions, true
+	case "ctrl+5", "ctrl+]", "alt+5":
+		return screenKeys, true
+	case "ctrl+6", "ctrl+^", "alt+6":
+		return screenSnippets, true
+	case "ctrl+7", "ctrl+_", "alt+7":
+		return screenHistory, true
+	}
+	return 0, false
+}
+
 // tabSeg is the hit rectangle of one tab inside the tab bar line.
 type tabSeg struct {
 	id   screenID
@@ -187,7 +217,7 @@ func chipRow(lines [][2]string, width int) string {
 // footerKeys is the always-visible bottom line: the keys that behave
 // the same in every window.
 var footerKeys = [][2]string{
-	{"1-7", "switch window"},
+	{"1-7 / alt+1-7", "switch window"},
 	{"esc", "back"},
 	{"q", "quit"},
 	{"^c", "force quit"},

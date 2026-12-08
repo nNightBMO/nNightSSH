@@ -43,6 +43,15 @@ const (
 // DefaultPorts are the ports an SSH service is usually listening on.
 var DefaultPorts = []int{22, 2222, 2022, 2200}
 
+// PortsList renders the probed ports for the UI: "22, 2222, 2022, 2200".
+func PortsList() string {
+	parts := make([]string, len(DefaultPorts))
+	for i, p := range DefaultPorts {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ", ")
+}
+
 // Result is one open SSH port found on the network.
 type Result struct {
 	IP      string
@@ -166,12 +175,16 @@ func localNets(scope Scope) ([]*net.IPNet, error) {
 	}
 	if scope == ScopeLAN {
 		if ip := defaultRouteIP(); ip != nil {
-			if n := ifaceNetOf(ifaces, ip); n != nil && n.IP.IsPrivate() {
+			if ifi, n := ifaceNetOf(ifaces, ip); n != nil && n.IP.IsPrivate() &&
+				ifi != nil && ifi.Flags&net.FlagPointToPoint == 0 {
 				return []*net.IPNet{n}, nil
 			}
 		}
-		// No usable default route: fall back to every private network
-		// below, which is the same thing on a single-interface machine.
+		// No usable default route — or the route leaves through a
+		// point-to-point link (a VPN hands out a single address, never
+		// the network the devices sit on): fall back to every private
+		// network below, which is the same thing on a machine with one
+		// real interface.
 	}
 	var out []*net.IPNet
 	for _, ifi := range ifaces {
@@ -216,9 +229,10 @@ func defaultRouteIP() net.IP {
 	return nil
 }
 
-// ifaceNetOf returns the network of the interface owning ip.
-func ifaceNetOf(ifaces []net.Interface, ip net.IP) *net.IPNet {
-	for _, ifi := range ifaces {
+// ifaceNetOf returns the interface and the network that own ip.
+func ifaceNetOf(ifaces []net.Interface, ip net.IP) (*net.Interface, *net.IPNet) {
+	for i := range ifaces {
+		ifi := &ifaces[i]
 		addrs, err := ifi.Addrs()
 		if err != nil {
 			continue
@@ -228,10 +242,10 @@ func ifaceNetOf(ifaces []net.Interface, ip net.IP) *net.IPNet {
 			if !ok || !ipnet.IP.Equal(ip) {
 				continue
 			}
-			return &net.IPNet{IP: ip, Mask: ipnet.Mask}
+			return ifi, &net.IPNet{IP: ip, Mask: ipnet.Mask}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // expandNet lists the host addresses of a network, capped at max entries
@@ -282,12 +296,13 @@ type Options struct {
 	Workers int
 }
 
-// DefaultOptions: the common SSH ports, a short connect timeout and a
-// worker pool large enough to finish a /24 in a few seconds.
+// DefaultOptions: the common SSH ports, a connect timeout generous
+// enough for a sleeping Wi-Fi device to wake up, and a worker pool large
+// enough to finish a /24 in a few seconds.
 func DefaultOptions() Options {
 	return Options{
 		Ports:   append([]int(nil), DefaultPorts...),
-		Timeout: 250 * time.Millisecond,
+		Timeout: 500 * time.Millisecond,
 		Workers: 128,
 	}
 }
@@ -334,7 +349,7 @@ func Run(ctx context.Context, targets []string, opt Options, emit func(Event)) S
 		opt.Workers = 128
 	}
 	if opt.Timeout <= 0 {
-		opt.Timeout = 250 * time.Millisecond
+		opt.Timeout = 500 * time.Millisecond
 	}
 	if len(opt.Ports) == 0 {
 		opt.Ports = DefaultPorts
@@ -418,6 +433,11 @@ func probeSSH(ip string, port int, timeout time.Duration) (Result, bool) {
 		return Result{}, false
 	}
 	defer conn.Close()
+	// Provoke the identification string first: RFC 4253 wants both sides
+	// to send one as soon as the connection is up, but a few embedded
+	// servers wait for the client before speaking. An echo service would
+	// copy our own line back — that is filtered out below.
+	_, _ = conn.Write([]byte("SSH-2.0-nssh\r\n"))
 	_ = conn.SetReadDeadline(time.Now().Add(timeout))
 
 	var b []byte
@@ -435,7 +455,7 @@ func probeSSH(ip string, port int, timeout time.Duration) (Result, bool) {
 		}
 	}
 	line := strings.TrimRight(string(b), "\r\n")
-	if !strings.HasPrefix(line, "SSH-") {
+	if !strings.HasPrefix(line, "SSH-") || line == "SSH-2.0-nssh" {
 		return Result{}, false
 	}
 	return Result{IP: ip, Port: port, Banner: line, Latency: time.Since(start)}, true

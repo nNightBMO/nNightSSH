@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"nssh/internal/ops"
 	"nssh/internal/scan"
 )
 
@@ -156,9 +157,43 @@ func (a *App) rawKeys() bool {
 	return false
 }
 
+// remoteOwnsKeys reports whether a live session pane currently takes the
+// keyboard. Unlike rawKeys it is false while a pane is still connecting
+// or has already ended: those panes forward nothing, so the global
+// bindings (window switching included) stay available.
+func (a *App) remoteOwnsKeys() bool {
+	if !a.rawKeys() {
+		return false
+	}
+	s, ok := a.screens[screenSessions].(*sessionsScreen)
+	return ok && s.livePaneFocused()
+}
+
+// connectInApp opens an interactive session inside the application: the
+// target becomes a pane of the Sessions window instead of handing the
+// terminal to the system ssh binary (which takes the whole screen away
+// from nssh until the remote shell exits). A host the Go client cannot
+// authenticate keeps its fallback — enter on the failed pane runs the
+// system ssh for it.
+func (a *App) connectInApp(request string) tea.Cmd {
+	spec, err := ops.Resolve(request)
+	if err != nil {
+		return a.setStatus(err.Error(), true)
+	}
+	var cmds []tea.Cmd
+	if a.current != screenSessions {
+		// Switch first: the pane sizes itself from the frame the
+		// Sessions window leaves for its body.
+		cmds = append(cmds, a.switchWindow(screenSessions))
+	}
+	s := a.screens[screenSessions].(*sessionsScreen)
+	cmds = append(cmds, s.startPane(a, spec, ""))
+	return tea.Batch(cmds...)
+}
+
 // busy reports whether something still needs the process: a streaming
 // operation or a session pane. While one is running, quitting asks for a
-// second key press (PLAN §5: "q = quit with confirmation").
+// second key press ("q = quit with confirmation").
 func (a *App) busy() bool {
 	if l, ok := a.screens[screenLog].(*logScreen); ok && l.running {
 		return true
@@ -330,7 +365,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					a.setStatus("scanning every interface…", false),
 				)
 			}
-			return a, nil
+			// Fewer than three presses: byte 0x00 is also what a
+			// terminal sends for ctrl+2, so let it fall through and
+			// switch to window 2 instead of swallowing it.
+		}
+		// Window switching with a modifier runs before the screen sees
+		// the key, so a focused input field cannot swallow it (the plain
+		// digit still types there). A live session pane keeps its keys —
+		// tmux-style, the remote shell needs them.
+		if !a.remoteOwnsKeys() {
+			if id, ok := windowKey(m.String()); ok {
+				return a, a.switchWindow(id)
+			}
 		}
 		// Global keys first only when the current screen did not consume
 		// them — screens see the message first.
@@ -514,6 +560,7 @@ var globalHelpLines = [][2]string{
 	{"esc", "back / cancel input — quits on the home screen"},
 	{"?", "show or hide this table"},
 	{"1-7", "switch window (tab bar on top)"},
+	{"alt+1-7", "switch window even while typing (ctrl+4-7 too)"},
 }
 
 // globalListKey reports whether a key on a bubbles-list screen must be

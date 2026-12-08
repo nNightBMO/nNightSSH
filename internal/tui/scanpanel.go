@@ -71,6 +71,11 @@ func newScanPanel() *scanPanel {
 // start cancels a running sweep and begins a new one with the plan
 // resolved in a command (network enumeration must not block the UI).
 func (s *scanPanel) start(scope scan.Scope) tea.Cmd {
+	if scope == "" {
+		// First sweep from the input line: the panel has no scope yet,
+		// and the local network is what the header line promises.
+		scope = scan.ScopeLAN
+	}
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
@@ -210,6 +215,10 @@ func (s *scanPanel) render(height int) (string, scanGeom) {
 	if len(s.plan.Nets) > 0 {
 		head[0] += styleDim.Render("  ·  " + strings.Join(s.plan.Nets, ", "))
 	}
+	// What is being probed, on the same line of thought as the scope:
+	// when a device is not found, the first question is which network
+	// and which ports were actually swept.
+	head = append(head, styleDim.Render("ports: ")+styleKey.Render(scan.PortsList()))
 	for _, n := range s.plan.Notes {
 		head = append(head, styleDim.Render("note: "+n))
 	}
@@ -219,7 +228,7 @@ func (s *scanPanel) render(height int) (string, scanGeom) {
 		if s.err != "" {
 			head = append(head, styleErr.Render("✗ "+s.err))
 		}
-		head = append(head, styleDim.Render("press r to scan"))
+		head = append(head, styleDim.Render("press ctrl+r to scan — tab here, then r"))
 
 	case scanPhasePlanning:
 		head = append(head, styleDim.Render("resolving local networks…"))
@@ -245,7 +254,7 @@ func (s *scanPanel) render(height int) (string, scanGeom) {
 	if len(s.results) == 0 {
 		if s.phase == scanPhaseDone {
 			head = append(head, styleDim.Render(
-				"no SSH services found — press t to scan every interface, r to retry"))
+				"no SSH services found — ctrl+t sweeps every interface, ctrl+r retries"))
 		}
 		return clipLines(head, height), g
 	}

@@ -49,6 +49,17 @@ NAMED_KEYS = {
     "ctrl-s": b"\x13",
     "ctrl-a": b"\x01",
     "ctrl-e": b"\x05",
+    "ctrl-r": b"\x12",
+    "ctrl+r": b"\x12",
+    "ctrl-t": b"\x14",
+    "ctrl+t": b"\x14",
+    # ctrl+number where a terminal sends a control byte (ctrl+1 sends
+    # nothing at all, ctrl+3 is plain esc); alt+number works everywhere
+    "ctrl+4": b"\x1c",
+    "alt+1": b"\x1b1",
+    "alt+4": b"\x1b4",
+    "alt+5": b"\x1b5",
+    "alt+6": b"\x1b6",
     "ctrl-left": b"\x1b[1;5D",
     "ctrl-right": b"\x1b[1;5C",
     "ctrl-up": b"\x1b[1;5A",

@@ -1,24 +1,15 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"nssh/internal/host"
-	"nssh/internal/ops"
 	"nssh/internal/scan"
 	"nssh/internal/ssh"
 )
-
-// quickDoneMsg reports an interactive quick session result.
-type quickDoneMsg struct {
-	raw string
-	err error
-}
 
 // quickFocus says which half of the screen owns the keys: the input line
 // or the embedded network scan panel (tab moves between them).
@@ -33,7 +24,6 @@ const (
 // type any target, or tab into the panel and sweep the LAN for hosts.
 type quickScreen struct {
 	input     textinput.Model
-	lastRaw   string
 	offerSave *host.Host
 	panel     scanPanel
 	focus     quickFocus
@@ -53,7 +43,9 @@ func newQuickScreen() *quickScreen {
 func (s *quickScreen) title() string { return "Quick connect" }
 
 func (s *quickScreen) onShow(a *App) tea.Cmd {
-	s.offerSave = nil
+	// The save offer survives a window switch on purpose: the session it
+	// belongs to runs in the Sessions window now, so the user comes back
+	// here to press s. It is recomputed on every connect.
 	// A scan.Scope payload (the hidden whole-network shortcut) opens the
 	// scan panel and starts that sweep; a string payload prefills the
 	// input; without one the previous state stays as it was.
@@ -80,28 +72,6 @@ func (s *quickScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// open, so the chain never stalls.
 		return s.panel.update(a, m)
 
-	case quickDoneMsg:
-		if m.err != nil {
-			return a.setStatus(fmt.Sprintf("session ended: %v", m.err), true), true
-		}
-		// Offer saving an unknown target to the inventory.
-		if t, err := ssh.ParseTarget(m.raw); err == nil {
-			store, err := host.Load()
-			if err == nil && store.Find(m.raw) == nil && store.Find(t.Host) == nil {
-				h := host.Normalize(host.Host{
-					Name:      host.AutoName(t.Host),
-					Hostname:  t.Host,
-					User:      t.User,
-					Port:      t.Port,
-					Identity:  t.Identity,
-					ProxyJump: t.Jump,
-				})
-				s.offerSave = &h
-				return a.setStatus("press s to save "+t.Host+" to the inventory", false), true
-			}
-		}
-		return a.setStatus("session closed", false), true
-
 	case tea.KeyMsg:
 		if s.focus == quickScan {
 			return s.scanKeys(a, m)
@@ -116,20 +86,40 @@ func (s *quickScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			if raw == "" {
 				return a.setStatus("type a target first: user@host[:port]", true), true
 			}
-			if _, err := ssh.ParseTarget(raw); err != nil {
-				return a.setStatus(err.Error(), true), true
-			}
-			s.lastRaw = raw
-			s.offerSave = nil
-			cmd, spec, err := ops.ShellCommand(raw)
+			t, err := ssh.ParseTarget(raw)
 			if err != nil {
 				return a.setStatus(err.Error(), true), true
 			}
-			start := time.Now()
-			return tea.ExecProcess(cmd, func(runErr error) tea.Msg {
-				ops.RecordShell(spec, start, runErr)
-				return quickDoneMsg{raw: raw, err: runErr}
-			}), true
+			s.offerSave = nil
+			// An unknown target gets an offer to join the inventory; the
+			// line waits on this screen while the session runs in the
+			// Sessions window.
+			if store, err := host.Load(); err == nil &&
+				store.Find(raw) == nil && store.Find(t.Host) == nil {
+				h := host.Normalize(host.Host{
+					Name:      host.AutoName(t.Host),
+					Hostname:  t.Host,
+					User:      t.User,
+					Port:      t.Port,
+					Identity:  t.Identity,
+					ProxyJump: t.Jump,
+				})
+				s.offerSave = &h
+			}
+			// The session opens as a pane of the Sessions window: the
+			// application keeps the screen, ssh never takes it over.
+			cmd := a.connectInApp(raw)
+			if s.offerSave != nil {
+				return tea.Batch(cmd, a.setStatus(
+					"session opened in the Sessions window — press s here to save "+t.Host,
+					false)), true
+			}
+			return cmd, true
+		case "ctrl+r":
+			// Rescan from the input line: r itself types into the field.
+			return s.panel.start(s.panel.scope), true
+		case "ctrl+t":
+			return s.panel.start(s.otherScope()), true
 		case "s":
 			if s.offerSave != nil {
 				h := *s.offerSave
@@ -168,16 +158,20 @@ func (s *quickScreen) scanKeys(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 		return nil, true
 	case "a":
 		return s.panel.addSelected(a), true
-	case "r":
+	case "r", "ctrl+r":
 		return s.panel.start(s.panel.scope), true
-	case "t":
-		other := scan.ScopeAll
-		if s.panel.scope == scan.ScopeAll {
-			other = scan.ScopeLAN
-		}
-		return s.panel.start(other), true
+	case "t", "ctrl+t":
+		return s.panel.start(s.otherScope()), true
 	}
 	return nil, false
+}
+
+// otherScope is the scope the t/ctrl+t toggle switches to.
+func (s *quickScreen) otherScope() scan.Scope {
+	if s.panel.scope == scan.ScopeAll {
+		return scan.ScopeLAN
+	}
+	return scan.ScopeAll
 }
 
 // focusScan moves the keys to the scan panel, starting a LAN sweep when
@@ -225,8 +219,9 @@ func (s *quickScreen) view(a *App) string {
 	}
 	if s.offerSave != nil {
 		lines = append(lines, "",
-			styleOK.Render("✓ session ok")+styleDim.Render(" — press ")+
-				styleKey.Render("s")+styleDim.Render(" to save this host to the inventory"))
+			styleDim.Render("not in your inventory — press ")+
+				styleKey.Render("s")+styleDim.Render(" to save ")+
+				styleValue.Render(s.offerSave.Hostname))
 	}
 	lines = append(lines, "")
 	if panelH := bodyH - len(lines); panelH > 0 {
@@ -292,7 +287,8 @@ func (s *quickScreen) helpLines() [][2]string {
 		}
 	}
 	return [][2]string{
-		{"enter", "connect to the typed target"},
+		{"enter", "connect in the Sessions window"},
+		{"ctrl+r", "scan the network again"},
 		{"tab", "network scan panel"},
 		{"s", "save the last target to inventory"},
 		{"esc", "back"},

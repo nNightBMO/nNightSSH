@@ -26,6 +26,9 @@ used to.
 - **Network scan** — find SSH servers on your LAN (`nssh scan`) or on every
   subnet of every interface (`nssh scan --all`); only ports that really answer
   with an SSH banner are reported, one click from the result to quick connect.
+  The probe speaks first (some embedded servers wait for the client) and waits
+  500 ms, so a sleeping device has time to wake up; the panel always shows
+  which network and which ports were swept.
 - **Full mouse support** — click menus, list rows, form fields and session
   panes; the wheel scrolls lists and pane scrollback.
 - **Prepared commands (snippets)** — run one command on many hosts
@@ -122,15 +125,21 @@ Hosts                                       nNightSSH v0.1.0   ← header
 ──────────────────────────────────────────────────────────────
 [filter (/)] [details (enter)] [new host (n)] [edit (e)] …    ← actions
 imported host "web"                                           ← status
-1-7 switch window  esc back  q quit  ^c force quit  ? help    ← keys
+1-7 / alt+1-7 switch window  esc  q quit  ^c quit  ? help    ← keys
 ```
+
+Every connection opens **inside** the application: `enter` (quick connect,
+host detail, a history entry) becomes a pane of the Sessions window, so the
+TUI never hands its terminal to `ssh` and never closes. A host the built-in
+client cannot authenticate keeps the escape hatch — `enter` on the failed
+pane runs the system `ssh` for it.
 
 | Screen        | What it does                                                     |
 |---------------|------------------------------------------------------------------|
 | **Home**      | menu, ssh-agent status, recent hosts                             |
 | **Hosts**     | inventory with filter (`/`), lazy `●`/`○` status, `n` new host   |
-| **Detail**    | all fields; enter=connect, `e` edit, `d` delete, `c` copy URL     |
-| **Quick**     | free-form `user@host[:port] [-i key] [-p port]` connect + embedded network scan (`tab`) |
+| **Detail**    | all fields; enter=connect (in Sessions), `e` edit, `d` delete, `c` copy URL |
+| **Quick**     | free-form `user@host[:port] [-i key] [-p port]` connect + embedded network scan (`tab`; `ctrl+r` sweeps again, `ctrl+t` toggles the scope) |
 | **Form**      create/edit host (validation, auto-name from hostname)   |
 | **Sessions**  | split-pane live SSH sessions (see below)                         |
 | **Keys**      | keys + agent: gen, `i` import an existing key (passphrase prompt), add/remove agent, rm |
@@ -147,6 +156,7 @@ are the exception: there your keystrokes belong to the field / remote shell.
 | Key       | Action                                                             |
 |-----------|--------------------------------------------------------------------|
 | `1`-`7`   | switch window (tab bar on top: Home, Hosts, Quick, Sessions, …)    |
+| `alt+1`-`alt+7` | the same, **while an input field has the focus** — the plain digit would be typed into the field. `ctrl+4`…`ctrl+7` do it too where the terminal sends those control bytes (`ctrl+1` sends nothing and `ctrl+3` is plain `esc` in most terminals) |
 | `esc`     | close help → cancel input/filter → go back; on Home it quits       |
 | `q`       | quit (press twice while an operation or a session is still running)|
 | `ctrl+c`  | force quit (forwarded to the remote while a session pane is focused)|
@@ -157,7 +167,7 @@ Per-screen keys are the button row at the bottom and the `?` table:
 `h c x s y k` jump straight from Home, list screens use `n` new / `e` edit /
 `d` delete / `r` refresh / `/` filter, `enter` opens the selection. An input
 (filter, form field, quick connect) captures its digits and `q`/`?` as text —
-`esc` leaves it.
+`esc` leaves it, `alt+1-7` still switches windows.
 
 ### Mouse
 

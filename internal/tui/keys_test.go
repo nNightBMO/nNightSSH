@@ -191,7 +191,7 @@ func TestQuestionMarkTogglesHelp(t *testing.T) {
 	}
 }
 
-// quitting while an operation streams asks for a second press (PLAN §5).
+// quitting while an operation streams asks for a second press.
 func TestQuitConfirmsWhileJobRuns(t *testing.T) {
 	a := newApp("test")
 	a.screens[screenLog].(*logScreen).running = true
@@ -248,7 +248,9 @@ func feedNav(t *testing.T, a *App, cmd tea.Cmd) {
 }
 
 // Three presses of Ctrl+ё (byte 0x00 → "ctrl+@") inside the window open
-// the whole-network scan; two presses or a spaced-out third do not.
+// the whole-network scan. The same byte is what a terminal sends for
+// ctrl+2, so the first presses switch to window 2 instead of being
+// swallowed — the third one still wins.
 func TestTripleCtrlAtOpensWholeNetworkScan(t *testing.T) {
 	a := newApp("test")
 
@@ -256,10 +258,13 @@ func TestTripleCtrlAtOpensWholeNetworkScan(t *testing.T) {
 		_, cmd := a.Update(kCtrlAt())
 		return cmd
 	}
-	feedNav(t, a, pressAt())
-	feedNav(t, a, pressAt())
-	if a.current != screenHome {
-		t.Fatalf("two presses must not navigate, current=%v", a.current)
+	// The first presses only move to window 2 (byte 0x00 is also what a
+	// terminal sends for ctrl+2); their command is the target screen's
+	// onShow, so it is dropped instead of fed back.
+	pressAt()
+	pressAt()
+	if a.current != screenHosts {
+		t.Fatalf("byte 0x00 is also ctrl+2: two presses must land on window 2, current=%v", a.current)
 	}
 	feedNav(t, a, pressAt())
 	if a.current != screenQuick {
@@ -278,8 +283,8 @@ func TestTripleCtrlAtWindowExpires(t *testing.T) {
 	a.ctrlAt = time.Now().Add(-2 * triplePressWindow)
 	_, cmd := a.Update(kCtrlAt())
 	feedNav(t, a, cmd)
-	if a.current != screenHome {
-		t.Fatalf("a stale third press must not navigate, current=%v", a.current)
+	if a.current != screenHosts {
+		t.Fatalf("a stale third press must not navigate to the scan, current=%v", a.current)
 	}
 	if a.ctrlCount != 1 {
 		t.Fatalf("ctrlCount = %d, want 1 after the window reset", a.ctrlCount)

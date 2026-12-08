@@ -154,11 +154,16 @@ key:ctrl-c
 EOF
 
 # network scan inside quick connect: tab moves from the input line into
-# the embedded scan panel and starts a LAN sweep
+# the embedded scan panel and starts a LAN sweep; ctrl+r sweeps again
+# from the input line, where r itself would be typed into the field
 cat > "$OUTDIR/s_scan.keys" <<'EOF'
 key:c
 --- 1
 key:tab
+--- 2.5
+key:tab
+--- 0.5
+key:ctrl+r
 --- 2.5
 key:esc
 --- 0.5
@@ -241,12 +246,22 @@ key:ctrl-c
 EOF
 
 # the frame's window bar: click the Keys tab (tab bar is screen line 1,
-# SGR row 2), then jump to Hosts with its digit
+# SGR row 2), jump to Hosts with its digit, then back to Keys with
+# alt+5 while the quick input has the focus — there the plain digit
+# would be typed into the field instead
 cat > "$OUTDIR/s_windows.keys" <<'EOF'
 --- 1.5
 raw:\x1b[<0;47;2M
 --- 1.5
 key:2
+--- 1.5
+key:esc
+--- 1
+key:3
+--- 1
+type:10.0.0.5
+--- 0.5
+key:alt+5
 --- 1.5
 key:ctrl-c
 EOF
@@ -293,8 +308,10 @@ type:nnight@127.0.0.1:2222 -i OUTDIR/clientkey
 --- 0.5
 key:enter
 --- 3
+type:echo NSSH_QUICK
+--- 2
 type:exit
---- 3
+--- 2
 key:ctrl-c
 EOF
 sed -i "s|OUTDIR/clientkey|$OUTDIR/clientkey|" "$OUTDIR/s_quick.keys"
@@ -407,7 +424,8 @@ run_case quickback "$OUTDIR/s_quickback.keys" --expect 'Quick connect' --expect 
 
 if sshd_up; then
     run_case snippet "$OUTDIR/s_snippet.keys" --expect 'snippet uptime' --expect 'load average' -- "$NSSH"
-    run_case quick   "$OUTDIR/s_quick.keys"   --expect 'session ok' -- "$NSSH"
+    run_case quick   "$OUTDIR/s_quick.keys" --timeout 60 \
+        --expect 'Sessions' --expect 'NSSH_QUICK' -- "$NSSH"
     run_case sessions "$OUTDIR/s_sessions.keys" --timeout 60 \
         --expect 'Sessions' --expect 'NSSH_PANE1' --expect 'NSSH_PANE2' \
         --expect 'NSSH_FOCUS' -- "$NSSH"

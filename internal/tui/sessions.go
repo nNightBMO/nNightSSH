@@ -275,11 +275,19 @@ func (s *sessionsScreen) updateBrowse(a *App, m tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	// A pane without a live stream (still connecting, or failed) must
 	// not swallow the global keys — the user always needs esc/q/? out.
-	if t := s.focus; t == nil || t.pane == nil || t.pane.sess == nil || t.pane.sess.Closed() {
+	if !s.livePaneFocused() {
 		return nil, false
 	}
 	// Sessions are running: every other key belongs to the remote shell.
 	return s.sendKeys(m), true
+}
+
+// livePaneFocused reports whether the focused pane has a live session —
+// only then does it own the keyboard (the App asks the same question
+// before handing a key to the global bindings).
+func (s *sessionsScreen) livePaneFocused() bool {
+	t := s.focus
+	return t != nil && t.pane != nil && t.pane.sess != nil && !t.pane.sess.Closed()
 }
 
 // fallbackSSH runs the system ssh for an error pane's host with the

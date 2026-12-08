@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -173,7 +172,7 @@ func (s *hostsScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		case "c":
 			if it, ok := s.selected(); ok {
-				return connectCmd(it.h.Name), true
+				return a.connectInApp(it.h.Name), true
 			}
 			return nil, true
 		case "d":
@@ -270,21 +269,4 @@ func (s *hostsScreen) helpLines() [][2]string {
 type formTarget struct {
 	name    string
 	prefill *host.Host // quick-connect "save to inventory" flow
-}
-
-// connectCmd opens an interactive session by suspending the TUI
-// (tea.ExecProcess): ssh takes the terminal, then the UI is restored.
-func connectCmd(request string) tea.Cmd {
-	cmd, spec, err := ops.ShellCommand(request)
-	if err != nil {
-		return func() tea.Msg { return statusMsg{text: err.Error(), err: true} }
-	}
-	start := time.Now()
-	return tea.ExecProcess(cmd, func(runErr error) tea.Msg {
-		ops.RecordShell(spec, start, runErr)
-		if runErr != nil {
-			return statusMsg{text: fmt.Sprintf("session ended: %v", runErr), err: true}
-		}
-		return statusMsg{text: "session closed", err: false}
-	})
 }

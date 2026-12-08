@@ -92,7 +92,7 @@ func (s *historyScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 				if target == "" {
 					target = it.e.Target
 				}
-				return connectCmd(target), true
+				return a.connectInApp(target), true
 			}
 			return nil, true
 		case "d":
@@ -147,7 +147,7 @@ func (s *historyScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
 			if target == "" {
 				target = it.e.Target
 			}
-			return connectCmd(target), true
+			return a.connectInApp(target), true
 		}
 	}
 	return nil, true

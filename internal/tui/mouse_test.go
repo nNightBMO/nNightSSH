@@ -8,6 +8,8 @@ import (
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"nssh/internal/scan"
 )
 
 // pressAt builds a left-button press at a screen cell (0-based, the SGR
@@ -340,5 +342,118 @@ func TestChipRowWrapsToWidth(t *testing.T) {
 		if w := ansi.StringWidth(r); w > 40 {
 			t.Fatalf("row %q is %d cells wide, want at most 40", r, w)
 		}
+	}
+}
+
+// A modifier+number switches windows even while an input field has the
+// focus — that is the whole point of the combination: the plain digit is
+// typed into the field there.
+func TestModifierNumberSwitchesWindowWhileTyping(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+
+	// Quick connect, input focused, one rune already typed.
+	_, _ = a.Update(kRune('3'))
+	q := a.screens[screenQuick].(*quickScreen)
+	_, _ = a.Update(kRune('h'))
+	if q.input.Value() == "" {
+		t.Fatal("the rune must land in the focused input")
+	}
+
+	// alt+5 = ESC + digit: the combination every terminal can send.
+	// Window switches are synchronous (the returned command is only the
+	// target screen's onShow), so nothing has to be fed back here.
+	_, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'5'}, Alt: true})
+	if a.current != screenKeys {
+		t.Fatalf("alt+5 opened %v, want the keys window", a.current)
+	}
+	// The field kept what was typed in it.
+	if q.input.Value() == "" {
+		t.Fatal("switching windows must not clear the input")
+	}
+
+	// A legacy terminal sends byte 0x1C for ctrl+4.
+	_, _ = a.Update(tea.KeyMsg{Type: tea.KeyCtrlBackslash})
+	if a.current != screenSessions {
+		t.Fatalf("ctrl+4 opened %v, want the sessions window", a.current)
+	}
+
+	// And byte 0x00 for ctrl+2 (one press, no hidden-combo triple).
+	a.ctrlCount = 0
+	_, _ = a.Update(kCtrlAt())
+	if a.current != screenHosts {
+		t.Fatalf("ctrl+2 opened %v, want the hosts window", a.current)
+	}
+}
+
+// A pane that is still connecting (or already ended) forwards nothing,
+// so the window keys stay available — only a live session owns them.
+func TestConnectingPaneKeepsWindowKeys(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+
+	ss := a.screens[screenSessions].(*sessionsScreen)
+	p := &sPane{id: 1, name: "e2e", connecting: true}
+	ss.panes[1] = p
+	ss.splitInto(p)
+	ss.layout(0, 0, a.width, a.bodyHeight())
+
+	_, _ = a.Update(kRune('4')) // opens the Sessions window
+	if a.current != screenSessions {
+		t.Fatalf("current = %v, want the sessions window", a.current)
+	}
+	_, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'6'}, Alt: true})
+	if a.current != screenSnippets {
+		t.Fatalf("alt+6 opened %v while a pane was connecting, want snippets", a.current)
+	}
+}
+
+// ctrl+r restarts the sweep from the input line, where r itself would
+// be typed into the field.
+func TestQuickCtrlRRestartsScan(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	_, _ = a.Update(kRune('3'))
+
+	q := a.screens[screenQuick].(*quickScreen)
+	if q.panel.phase != scanPhaseIdle {
+		t.Fatalf("phase = %v, want idle before the first sweep", q.panel.phase)
+	}
+	_, _ = a.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+	if q.panel.phase == scanPhaseIdle {
+		t.Fatal("ctrl+r must start a sweep while the input has the focus")
+	}
+	if q.panel.scope != scan.ScopeLAN {
+		t.Fatalf("scope = %q, want the local network by default", q.panel.scope)
+	}
+	// ctrl+t switches to every interface, again from the input line.
+	_, _ = a.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
+	if q.panel.scope != scan.ScopeAll {
+		t.Fatalf("scope = %q, want every interface after ctrl+t", q.panel.scope)
+	}
+}
+
+// Connecting from a window opens a pane of the Sessions window: the
+// application keeps its screen instead of handing the terminal to the
+// system ssh binary.
+func TestConnectInAppOpensSessionPane(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	_, _ = a.Update(kRune('3'))
+
+	q := a.screens[screenQuick].(*quickScreen)
+	// Port 1 on loopback refuses instantly: nothing dials far away.
+	q.input.SetValue("nnight@127.0.0.1:1")
+	_, _ = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+
+	if a.current != screenSessions {
+		t.Fatalf("connecting opened %v, want the Sessions window", a.current)
+	}
+	ss := a.screens[screenSessions].(*sessionsScreen)
+	if len(ss.panes) != 1 {
+		t.Fatalf("panes = %d, want the session to open inside the app", len(ss.panes))
+	}
+	if p := ss.panes[1]; p == nil || p.name == "" {
+		t.Fatalf("pane = %+v, want a named pane", p)
 	}
 }
