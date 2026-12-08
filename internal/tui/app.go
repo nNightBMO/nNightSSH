@@ -1,5 +1,7 @@
-// Package tui implements the nNightSSH terminal UI: a screen router with
-// hosts inventory, quick connect, keys, snippets, history and multi-pane
+// Package tui implements the nNightSSH terminal UI: a frame of always
+// visible chrome (header, tab bar of windows, action buttons, status,
+// global keys) around the window of the moment — hosts inventory, quick
+// connect with the network scan, keys, snippets, history and multi-pane
 // SSH sessions.
 package tui
 
@@ -204,17 +206,17 @@ func (a *App) clickRow(row int) bool {
 // help of the current screen (live session panes own the terminal).
 func (a *App) globalHelp() bool { return !a.rawKeys() }
 
-// footerHeight returns the lines the footer (help + status) occupies in
-// View; both must agree or screens size their bodies wrong.
+// footerHeight returns the lines the frame occupies below a window's
+// body (separator + action buttons + status + global keys); View must
+// agree or the screens size their bodies wrong.
 func (a *App) footerHeight() int {
-	s := a.screens[a.current]
-	return lipgloss.Height(helpText(s.helpLines(), a.helpOn, a.globalHelp())) + 1
+	return 1 + lipgloss.Height(a.actionButtons()) + 1 + 1
 }
 
-// bodyHeight returns the vertical space available to a screen's body,
-// mirroring the layout math in View (header + blank + footer).
+// bodyHeight returns the vertical space available to a window's body,
+// mirroring the layout math in View (chromeTop above, footer below).
 func (a *App) bodyHeight() int {
-	h := a.height - 2 - a.footerHeight() - 1 // header line + blank line
+	h := a.height - chromeTop - a.footerHeight()
 	if h < 3 {
 		h = 3
 	}
@@ -356,6 +358,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, navBack()
 		}
+		// Window digits: the tab bar's 1..7 jump straight to a window
+		// when the screen did not take the key (inputs and live panes
+		// keep their digits).
+		if k := m.String(); len(k) == 1 && k >= "1" && k <= "7" {
+			for _, t := range windowTabs {
+				if t.digit == k {
+					return a, a.switchWindow(t.id)
+				}
+			}
+		}
 		return a, nil
 
 	case tea.MouseMsg:
@@ -381,6 +393,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Only an explicit left-button press means "activate"; motion and
 		// release events are ignored (X10 terminals only send the press).
 		if m.Action != tea.MouseActionPress || m.Button != tea.MouseButtonLeft {
+			return a, nil
+		}
+		// The tab bar is frame chrome: a click on a window switches to it
+		// whatever screen is open (the free area below is where the
+		// window then appears).
+		if m.Y == tabLine {
+			_, segs := tabLayout(a.width, a.activeTab())
+			if id, ok := tabAt(segs, m.X); ok {
+				return a, a.switchWindow(id)
+			}
 			return a, nil
 		}
 		if t, ok := a.screens[a.current].(mouseTarget); ok {
@@ -410,26 +432,28 @@ func (a *App) View() string {
 	}
 	body := s.view(a)
 
-	lines := []string{header(title, a.version, a.width)}
-	lines = append(lines, "")
-
-	// Footer first: its height decides how much room the body gets.
-	helpTxt := helpText(s.helpLines(), a.helpOn, a.globalHelp())
-	footerH := lipgloss.Height(helpTxt) + 1 // + status line
-	bodyH := a.height - len(lines) - footerH - 1
-	if bodyH < 3 {
-		bodyH = 3
+	// Top of the frame: header, the always-visible tab bar, a rule.
+	tabs, _ := tabLayout(a.width, a.activeTab())
+	lines := []string{
+		header(title, a.version, a.width),
+		tabs,
+		separator(a.width),
 	}
-	lines = append(lines, fitHeight(body, bodyH)...)
-	lines = append(lines, "")
 
-	lines = append(lines, helpTxt)
+	// The footer decides how much room the body gets.
+	bodyH := a.bodyHeight()
+	lines = append(lines, fitHeight(body, bodyH)...)
+
+	// Bottom of the frame: rule, action buttons, status, global keys.
+	lines = append(lines, separator(a.width))
+	lines = append(lines, strings.Split(a.actionButtons(), "\n")...)
 
 	status := styleStatus.Render(a.status)
 	if a.statusErr {
 		status = styleErr.Render(a.status)
 	}
 	lines = append(lines, status)
+	lines = append(lines, a.footerKeysLine())
 
 	out := strings.Join(lines, "\n")
 	// Hard clip: never exceed the terminal height (scrolling garbage).
@@ -482,12 +506,14 @@ func helpText(lines [][2]string, full, global bool) string {
 }
 
 // globalHelpLines is the key scheme shared by every screen: esc always goes
-// back, q always quits, ctrl+c always force-quits, ? toggles this table.
+// back, q always quits, ctrl+c always force-quits, ? toggles this table,
+// 1-7 pick a window from the tab bar.
 var globalHelpLines = [][2]string{
 	{"ctrl+c", "quit now (force)"},
 	{"q", "quit — press twice while an operation runs"},
 	{"esc", "back / cancel input — quits on the home screen"},
 	{"?", "show or hide this table"},
+	{"1-7", "switch window (tab bar on top)"},
 }
 
 // globalListKey reports whether a key on a bubbles-list screen must be

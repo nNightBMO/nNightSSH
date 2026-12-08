@@ -96,10 +96,12 @@ func (s *logScreen) readCmd() tea.Cmd {
 	}
 }
 
-func (s *logScreen) setSize(w, h int) {
-	s.width, s.height = w, h
+func (s *logScreen) setSize(a *App, w int) {
+	s.width, s.height = w, a.height
 	s.vp.Width = w - 2
-	s.vp.Height = h - 10
+	// The viewport fills the window body minus the status line, the
+	// blank gap and the back hint (five lines of slack).
+	s.vp.Height = a.bodyHeight() - 5
 	if s.vp.Height < 3 {
 		s.vp.Height = 3
 	}
@@ -116,7 +118,7 @@ func (s *logScreen) refresh() {
 func (s *logScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
-		s.setSize(m.Width, m.Height)
+		s.setSize(a, m.Width)
 		return nil, true
 
 	case logLinesMsg:

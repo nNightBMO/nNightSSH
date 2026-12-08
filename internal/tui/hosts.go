@@ -126,7 +126,7 @@ func (s *hostsScreen) selected() (hostItem, bool) {
 func (s *hostsScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
-		s.setSize(m.Width, m.Height)
+		s.setSize(a, m.Width)
 		return nil, true
 
 	case hostsLoadedMsg:
@@ -217,9 +217,10 @@ func (s *hostsScreen) remove(name string) tea.Cmd {
 	}
 }
 
-func (s *hostsScreen) setSize(w, h int) {
-	// List occupies the body minus header/footer lines.
-	s.list.SetSize(w-2, h-6)
+func (s *hostsScreen) setSize(a *App, w int) {
+	// The list fills the window body (one line of slack), whatever
+	// frame chrome the current screen draws around it.
+	s.list.SetSize(w-2, a.bodyHeight()-1)
 }
 
 // onMouse selects the host under the cursor; a double click opens its

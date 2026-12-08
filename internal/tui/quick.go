@@ -240,7 +240,7 @@ func (s *quickScreen) view(a *App) string {
 // cursor, the results block selects a host — a second click on the same
 // row puts it into the input line.
 func (s *quickScreen) onMouse(a *App, m tea.MouseMsg) (tea.Cmd, bool) {
-	row := m.Y - 2 // body row: the header occupies the first two lines
+	row := bodyRow(m)
 	if row < 0 {
 		return nil, false
 	}

@@ -48,6 +48,29 @@ var (
 			Foreground(colorFg).
 			Background(colorSelBg).
 			Bold(true)
+
+	// Frame: the tab bar of windows on top, the button row of the active
+	// window's actions at the bottom, rules in between.
+	styleTab = lipgloss.NewStyle().Foreground(colorDim)
+
+	styleTabActive = lipgloss.NewStyle().
+			Foreground(colorAccent).
+			Background(colorSelBg).
+			Bold(true).
+			Padding(0, 1)
+
+	styleSep = lipgloss.NewStyle().Foreground(colorBorder)
+
+	styleChip = lipgloss.NewStyle().
+			Foreground(colorFg).
+			Background(colorSelBg).
+			Padding(0, 1)
+
+	styleChipFirst = lipgloss.NewStyle().
+			Foreground(colorFg).
+			Background(colorAccent).
+			Bold(true).
+			Padding(0, 1)
 )
 
 // header renders the top bar: screen title on the left, nssh version right.

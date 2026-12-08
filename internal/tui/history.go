@@ -69,7 +69,7 @@ type historyLoadedMsg struct{ items []list.Item }
 func (s *historyScreen) update(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
-		s.list.SetSize(m.Width-2, m.Height-6)
+		s.list.SetSize(m.Width-2, a.bodyHeight()-1)
 		return nil, true
 	case historyLoadedMsg:
 		s.list.SetItems(m.items)

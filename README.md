@@ -107,7 +107,23 @@ says what to do next (e.g. `nssh: host "web" not found — run: nssh list`).
 
 ## The TUI
 
-Running `nssh` with no arguments opens the TUI (bubbletea):
+Running `nssh` with no arguments opens the TUI (bubbletea). Every window
+lives in the same frame, so the functions never leave the screen — the
+windows are in the tab bar on top, the actions of the open window are in
+the button row at the bottom:
+
+```
+Hosts                                       nNightSSH v0.1.0   ← header
+1 Home │ 2 Hosts │ 3 Quick │ … │ 7 History                    ← windows
+──────────────────────────────────────────────────────────────
+│                                                             │
+│   the active window opens in this free area                │
+│                                                             │
+──────────────────────────────────────────────────────────────
+[filter (/)] [details (enter)] [new host (n)] [edit (e)] …    ← actions
+imported host "web"                                           ← status
+1-7 switch window  esc back  q quit  ^c force quit  ? help    ← keys
+```
 
 | Screen        | What it does                                                     |
 |---------------|------------------------------------------------------------------|
@@ -130,16 +146,18 @@ are the exception: there your keystrokes belong to the field / remote shell.
 
 | Key       | Action                                                             |
 |-----------|--------------------------------------------------------------------|
+| `1`-`7`   | switch window (tab bar on top: Home, Hosts, Quick, Sessions, …)    |
 | `esc`     | close help → cancel input/filter → go back; on Home it quits       |
 | `q`       | quit (press twice while an operation or a session is still running)|
 | `ctrl+c`  | force quit (forwarded to the remote while a session pane is focused)|
 | `?`       | show/hide the full key table of the current screen                 |
 | `enter`   | select / confirm                                                   |
 
-Per-screen keys are shown in the footer and in the `?` table: `h c x s y k`
-jump straight from Home, list screens use `n` new / `e` edit / `d` delete /
-`r` refresh / `/` filter, `enter` opens the selection. An input (filter,
-form field, quick connect) captures `q` and `?` as text — `esc` leaves it.
+Per-screen keys are the button row at the bottom and the `?` table:
+`h c x s y k` jump straight from Home, list screens use `n` new / `e` edit /
+`d` delete / `r` refresh / `/` filter, `enter` opens the selection. An input
+(filter, form field, quick connect) captures its digits and `q`/`?` as text —
+`esc` leaves it.
 
 ### Mouse
 
@@ -147,6 +165,7 @@ The TUI is fully mouse-operable (clicks and wheel; no motion tracking):
 
 | Action                      | Effect                                            |
 |-----------------------------|---------------------------------------------------|
+| click a window tab          | switch to that window (from anywhere)             |
 | click a Home menu row       | open that screen                                  |
 | click a list row            | select it; a second click on the same row = `enter` |
 | click a form field / input  | focus it and place the caret at the click         |
@@ -230,7 +249,7 @@ make release    # 6 cross-built binaries in dist/
 ```
 
 Tests use an isolated config dir (no touching your real `~/.config/nssh`);
-`scripts/tui_smoke.sh` drives the TUI over a PTY (22 scenarios — including
+`scripts/tui_smoke.sh` drives the TUI over a PTY (23 scenarios — including
 mouse clicks and the passphrase prompt), and `scripts/cli_e2e.sh` runs the
 full CLI chain (add → status → exec → cp → fwd → key scan → key import)
 against a throwaway sshd.

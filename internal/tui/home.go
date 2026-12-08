@@ -194,11 +194,11 @@ func (s *homeScreen) view(a *App) string {
 }
 
 func (s *homeScreen) helpLines() [][2]string {
+	// esc/q/? live in the frame's key line now, so only the menu
+	// bindings belong in the button row.
 	return [][2]string{
 		{"↑/↓", "navigate"},
 		{"enter", "open selection"},
 		{"h c x s y k", "jump directly"},
-		{"?", "toggle help"},
-		{"esc/q", "quit"},
 	}
 }

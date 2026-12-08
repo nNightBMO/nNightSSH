@@ -5,10 +5,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Geometry of a screen body: the App draws the header on line 0, a blank
-// line on line 1, and the body of the current screen from line 2 on. Every
-// mouse handler converts with bodyRow first.
-func bodyRow(m tea.MouseMsg) int { return m.Y - 2 }
+// Geometry of a screen body: the App draws the header on line 0, the
+// tab bar on line 1 and a separator on line 2, so the body of the
+// current window starts on line 3 (chromeTop). Every mouse handler
+// converts with bodyRow first.
+func bodyRow(m tea.MouseMsg) int { return m.Y - chromeTop }
 
 // Geometry of a bubbles list inside a screen body: the title bar (its own
 // line plus the bottom padding of Styles.TitleBar) and the status bar take

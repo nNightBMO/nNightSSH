@@ -217,23 +217,36 @@ key:ctrl-c
 EOF
 
 # mouse: a click on a Home menu row opens that screen (SGR press event;
-# rows are 1-based in the protocol: "Keys" is menu row 6 → Y=13)
+# rows are 1-based in the protocol: "Keys" is menu row 6 → body line 10 →
+# screen line 13 → Y=14)
 cat > "$OUTDIR/s_mouse.keys" <<'EOF'
 --- 1.5
-raw:\x1b[<0;6;13M
+raw:\x1b[<0;6;14M
 --- 1.5
 key:ctrl-c
 EOF
 
 # mouse: a double click on a Hosts list row opens its detail (two presses
-# on the same row inside the double-click window; item0 sits at Y=7)
+# on the same row inside the double-click window; item0 sits at body line
+# 4 → screen line 7 → Y=8)
 cat > "$OUTDIR/s_mousedetail.keys" <<'EOF'
 --- 1.5
 key:h
 --- 1.5
-raw:\x1b[<0;6;7M
+raw:\x1b[<0;6;8M
 --- 0.1
-raw:\x1b[<0;6;7M
+raw:\x1b[<0;6;8M
+--- 1.5
+key:ctrl-c
+EOF
+
+# the frame's window bar: click the Keys tab (tab bar is screen line 1,
+# SGR row 2), then jump to Hosts with its digit
+cat > "$OUTDIR/s_windows.keys" <<'EOF'
+--- 1.5
+raw:\x1b[<0;47;2M
+--- 1.5
+key:2
 --- 1.5
 key:ctrl-c
 EOF
@@ -367,7 +380,7 @@ EOF
 # --- run --------------------------------------------------------------------
 
 echo "== TUI smoke (isolated HOME=$HOME) =="
-run_case home    "$OUTDIR/s_home.keys"    --expect 'nNightSSH' --expect 'menu:' --expect 'ssh-agent' -- "$NSSH"
+run_case home    "$OUTDIR/s_home.keys"    --expect 'nNightSSH' --expect '1 Home' --expect 'menu:' --expect 'ssh-agent' -- "$NSSH"
 run_case hosts   "$OUTDIR/s_hosts.keys"   --expect 'Hosts' --expect 'prod-web' --expect 'Host · e2e' --expect 'address' -- "$NSSH"
 run_case help    "$OUTDIR/s_help.keys"    --expect 'keys:' --expect 'navigate' -- "$NSSH"
 run_case form    "$OUTDIR/s_form.keys"    --expect 'saved formtest' --expect 'form-host.example.com' -- "$NSSH"
@@ -384,6 +397,8 @@ run_case mouse "$OUTDIR/s_mouse.keys" \
     --expect 'copy public key' --expect 'id_ed25519_smoke' -- "$NSSH"
 run_case mousedetail "$OUTDIR/s_mousedetail.keys" --interval 0.2 \
     --expect 'Host · e2e' -- "$NSSH"
+run_case windows "$OUTDIR/s_windows.keys" \
+    --expect 'id_ed25519_smoke' --expect 'prod-web' -- "$NSSH"
 # \x1b[?1049l is written by bubbletea only on a clean quit (not SIGKILL)
 run_case escquit "$OUTDIR/s_escquit.keys" --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"
 run_case qquit   "$OUTDIR/s_qquit.keys"   --expect 'nNightSSH' --expect '\x1b\[\?1049l' -- "$NSSH"

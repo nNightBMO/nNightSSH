@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // pressAt builds a left-button press at a screen cell (0-based, the SGR
@@ -101,8 +102,8 @@ func TestClickRowDoubleWindow(t *testing.T) {
 // A click on a Home menu row opens that screen (single click activates).
 func TestHomeClickOpensScreen(t *testing.T) {
 	a := newApp("test")
-	// "Keys" is menu row 5: body line 5 → screen line 7 → SGR row 13.
-	_, cmd := a.Update(pressAt(5, 12))
+	// "Keys" is menu row 5 → body line 10 → screen line 13 → SGR row 14.
+	_, cmd := a.Update(pressAt(5, 13))
 	feedNav(t, a, cmd)
 	if a.current != screenKeys {
 		t.Fatalf("clicking the Keys row opened %v, want the keys screen", a.current)
@@ -155,8 +156,8 @@ func TestQuickTabFocusesScanPanel(t *testing.T) {
 		t.Fatalf("panel phase = %v, want planning", q.panel.phase)
 	}
 
-	// The input block starts at body line 2 (screen line 4): click it.
-	_, _ = a.Update(pressAt(10, 4))
+	// The input block starts at body line 2 (screen line 5): click it.
+	_, _ = a.Update(pressAt(10, 5))
 	if q.focus != quickInput {
 		t.Fatalf("focus = %v after clicking the input, want the input line", q.focus)
 	}
@@ -170,10 +171,10 @@ func TestFormClickFocusesField(t *testing.T) {
 	if len(f.fields) != 8 {
 		t.Fatalf("fixture changed: %d form fields, want 8", len(f.fields))
 	}
-	// Field rows start at body line 2; field 3 (Port) is on screen line 7.
+	// Field rows start at body line 2; field 3 (Port) is on screen line 8.
 	// The input of a row starts after "❯ " + the widest label + two spaces
 	// (2 + 27 + 2 = 31 cells), so column 40 is 9 cells into a 2-char value.
-	_, _ = a.Update(pressAt(40, 7))
+	_, _ = a.Update(pressAt(40, 8))
 	if f.idx != 3 {
 		t.Fatalf("focused field %d, want 3 (Port)", f.idx)
 	}
@@ -195,8 +196,8 @@ func TestKeysGenInputRendersWithEmptyList(t *testing.T) {
 	if v := k.view(a); !strings.Contains(v, "new key name:") {
 		t.Fatalf("the generate field must render with an empty list:\n%s", v)
 	}
-	// Empty list: agent(0), blank(1), empty-state(2), field(3) → screen Y=5.
-	_, _ = a.Update(pressAt(10, 5))
+	// Empty list: agent(0), blank(1), empty-state(2), field(3) → screen Y=6.
+	_, _ = a.Update(pressAt(10, 6))
 	if !k.input.Focused() {
 		t.Fatal("clicking the generate field must focus it")
 	}
@@ -222,5 +223,122 @@ func TestKeysPassPromptFlow(t *testing.T) {
 	k.askPass(a, keyPassAgent, "/tmp/nonexistent-key")
 	if _, handled := k.update(a, kEsc()); !handled || k.mode != keyBrowse {
 		t.Fatalf("esc → (mode %v, handled), want the key list", k.mode)
+	}
+}
+
+// The tab bar is frame chrome: a click on a window switches to it from
+// wherever the app is, a click between two tabs does nothing.
+func TestTabBarClickSwitchesWindow(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+
+	_, segs := tabLayout(a.width, a.activeTab())
+	var keysX, keysW int
+	for _, s := range segs {
+		if s.id == screenKeys {
+			keysX, keysW = s.x, s.w
+		}
+	}
+	if keysW == 0 {
+		t.Fatal("the Keys tab must be on the bar")
+	}
+	_, cmd := a.Update(pressAt(keysX+1, tabLine))
+	feedNav(t, a, cmd)
+	if a.current != screenKeys {
+		t.Fatalf("tab click opened %v, want the keys window", a.current)
+	}
+
+	// The separator right after a tab belongs to no window.
+	_, cmd = a.Update(pressAt(keysX+keysW, tabLine))
+	feedNav(t, a, cmd)
+	if a.current != screenKeys {
+		t.Fatalf("a click on the separator moved to %v", a.current)
+	}
+}
+
+// Digits 1-7 switch windows, but a focused input keeps them as text.
+func TestDigitSwitchesWindow(t *testing.T) {
+	a := newApp("test")
+
+	_, cmd := a.Update(kRune('3'))
+	feedNav(t, a, cmd)
+	if a.current != screenQuick {
+		t.Fatalf("digit 3 opened %v, want the quick connect window", a.current)
+	}
+	// The quick input is focused: its own digits stay in the field.
+	q := a.screens[screenQuick].(*quickScreen)
+	_, _ = a.Update(kRune('7'))
+	if a.current != screenQuick {
+		t.Fatal("a digit typed into an input must not switch windows")
+	}
+	if !strings.Contains(q.input.Value(), "7") {
+		t.Fatalf("input = %q, want the digit to land there", q.input.Value())
+	}
+
+	// esc leaves the input for the home window, digit 5 opens Keys.
+	_, cmd = a.Update(kEsc())
+	feedNav(t, a, cmd)
+	_, cmd = a.Update(kRune('5'))
+	feedNav(t, a, cmd)
+	if a.current != screenKeys {
+		t.Fatalf("digit 5 opened %v, want the keys window", a.current)
+	}
+}
+
+// The frame is exactly as tall as the terminal: header, tab bar and a
+// rule on top, the window body in the free area, then the rule, the
+// buttons, the status line and the global keys.
+func TestViewFrameLayout(t *testing.T) {
+	a := newApp("test")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+
+	lines := strings.Split(a.View(), "\n")
+	if len(lines) != 40 {
+		t.Fatalf("frame renders %d lines, want the full height 40", len(lines))
+	}
+	plain := make([]string, len(lines))
+	for i, l := range lines {
+		plain[i] = StripPlain(l)
+	}
+	if !strings.Contains(plain[0], "nNightSSH") {
+		t.Fatalf("header line: %q", plain[0])
+	}
+	if !strings.Contains(plain[tabLine], "1 Home") || !strings.Contains(plain[tabLine], "7 History") {
+		t.Fatalf("tab bar line: %q", plain[tabLine])
+	}
+	if strings.Trim(plain[chromeTop-1], "─") != "" {
+		t.Fatalf("want a rule under the tab bar, got %q", plain[chromeTop-1])
+	}
+	if strings.Trim(plain[len(plain)-4], "─") != "" {
+		t.Fatalf("want a rule above the buttons, got %q", plain[len(plain)-4])
+	}
+	if !strings.Contains(plain[len(plain)-3], "navigate (↑/↓)") {
+		t.Fatalf("button row: %q", plain[len(plain)-3])
+	}
+	if !strings.Contains(plain[len(plain)-1], "switch window") {
+		t.Fatalf("key line: %q", plain[len(plain)-1])
+	}
+}
+
+// A busy screen wraps its buttons instead of pushing the frame apart,
+// and a single button wider than the window is clipped, never wrapped.
+func TestChipRowWrapsToWidth(t *testing.T) {
+	help := [][2]string{
+		{"ctrl+n", "new pane (split)"},
+		{"ctrl+w", "close pane"},
+		{"ctrl+arrows", "focus pane"},
+		{"shift+tab", "next pane"},
+		{"shift+↑/↓", "scroll history"},
+		{"ctrl+q", "close all and leave"},
+		{"enter", "open error pane with system ssh"},
+	}
+	rows := strings.Split(chipRow(help, 40), "\n")
+	if len(rows) < 2 {
+		t.Fatalf("a busy action list must wrap at width 40: %q", rows)
+	}
+	for _, r := range rows {
+		if w := ansi.StringWidth(r); w > 40 {
+			t.Fatalf("row %q is %d cells wide, want at most 40", r, w)
+		}
 	}
 }

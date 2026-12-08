@@ -1025,7 +1025,7 @@ func (s *sessionsScreen) helpLines() [][2]string {
 		{"shift+↑/↓", "scroll history"},
 		{"ctrl+q", "close all and leave"},
 		{"enter", "open error pane with system ssh"},
-		{"esc", "send to remote / back"}, {"?", "help"},
+		{"esc", "send to remote / back"},
 	}
 }
 
